@@ -1,69 +1,66 @@
-# Project plan: a small single-cycle RISC-V CPU
+# Project plan: a small pipelined RISC-V CPU
 
-## What we are building
+## Project goal
 
-We are building a small processor in SystemVerilog for learning computer architecture. It will execute RISC-V instructions using a **single-cycle datapath**: the work for one instruction happens during one clock cycle, and the CPU commits that instruction's state changes at the active clock edge.
+Build a single-issue, in-order, five-stage pipelined RISC-V CPU in SystemVerilog. The completed single-cycle CPU is a learning reference and a source of already working components; it is no longer the final project architecture.
 
-We will begin with a deliberately small milestone: execute `ADDI`, such as `addi x5, x0, 7`. Later, we can add more instructions in small groups. We will decide the exact instruction subset and hardware details as we reach each step, rather than silently assuming them now.
+The first pipelined version will support the instruction subset already implemented and verified in the reference CPU: ADDI, ADD, SUB, AND, OR, and XOR. Branches and loads/stores can be added after the arithmetic pipeline works.
 
-## How a processor runs an instruction
+## Current reference design
 
-The CPU has state that persists between instructions. The most visible state is the **program counter (PC)**, which holds the address of the current instruction. The register file is also state: it holds the integer registers `x0` through `x31`.
+The existing single-cycle design executes ADDI and five R-type operations and advances the PC by four. The learner reports that both the standalone ALU testbench and CPU-level testbench pass. Its program-counter, register-file, immediate-generator, ALU, instruction decode, and testbench choices provide a known behavior to compare against while building the pipeline.
 
-For each instruction, the CPU uses the current PC to fetch an instruction, interprets its bit fields, reads any needed registers, computes a result, and decides what state should change. In a single-cycle design, these operations are connected by combinational logic and settle within the cycle. At the active clock edge, the CPU writes the result to a register (if required) and updates the PC. Then the next instruction begins from the new state.
+The single-cycle CPU processes one instruction through its combinational datapath in one cycle. The pipelined CPU will split that work across stages, so the CPU integration will be refactored. The ALU and register file should remain conceptually reusable.
 
-For the first `ADDI` example, the intended behavior is:
+## Pipeline model
 
-1. Fetch the instruction at the current PC.
-2. Decode that it is `ADDI`, with destination register `x5`, source register `x0`, and immediate value `7`.
-3. Read `x0`. RISC-V defines `x0` to always read as zero.
-4. Add the register value and immediate: `0 + 7 = 7`.
-5. At the clock edge, write `7` to `x5` and advance the PC to the next sequential instruction. For the base 32-bit instruction in this first milestone, that means PC plus 4.
+The planned pipeline has five stages:
 
-The result is that `x5` contains 7 after the edge. The instruction itself does not change other general-purpose registers.
+| Stage | Responsibility |
+|---|---|
+| IF - Instruction Fetch | Select the current instruction address, receive the instruction, and calculate the sequential next address. |
+| ID - Instruction Decode | Decode fields and control, read the register file, and prepare immediates. |
+| EX - Execute | Perform ALU work and, later, branch comparison and target calculation. |
+| MEM - Memory Access | Pass arithmetic results through initially; later, perform data-memory reads and writes. |
+| WB - Write Back | Commit a completed result to the register file. |
 
-## Main pieces we will learn
+Pipeline registers between stages preserve each instruction's PC, operand values, destination, and control information until the next stage uses them. Multiple instructions can occupy different stages at the same time. This increases throughput, while also introducing dependencies between in-flight instructions.
 
-- **PC and next-PC logic:** selects which instruction address to use next. Sequential execution advances by four bytes for ordinary 32-bit instructions; branches will later require a different choice.
-- **Instruction memory:** supplies the instruction bits for an address. For the initial simulation-focused design, we plan to use a combinational read, so the instruction is available during the same cycle. We will revisit this assumption if we target FPGA block RAM.
-- **Instruction decoder and control:** interprets instruction fields and determines which operations and writes are needed.
-- **Register file:** stores the integer registers. The architectural `x0` register always reads as zero, even if the internal implementation does not store it as ordinary writable state.
-- **Immediate generation:** extracts and sign-extends constant values encoded in instructions.
-- **ALU:** performs arithmetic and logic operations. The first milestone needs addition.
-- **Data memory:** will be needed for load and store instructions, which are outside the first milestone.
-- **Clock and reset:** define when state changes and the initial CPU state. We will explicitly choose reset behavior before implementing sequential logic.
-- **Verification:** small tests will check observable behavior, beginning with whether executing `addi x5, x0, 7` leaves `x5` equal to 7 and advances the PC as specified.
+## Learning roadmap
 
-## Learning sequence
+1. **Set the pipeline contract:** confirm the five-stage, single-issue, in-order organization; define stage-register contents, reset behavior, bubble representation, and the initial instruction-source timing before RTL changes.
+2. **Build the pipeline skeleton:** add stage registers and valid/bubble handling, then verify that instructions and their PCs advance through the stages.
+3. **Pipeline the existing arithmetic subset:** carry decode and operands into execute, carry the result and write controls toward writeback, and commit results in order. Start with independent instructions.
+4. **Handle data hazards:** add forwarding from later pipeline stages to execute inputs. Test dependent instructions and verify that the newest older result is selected.
+5. **Add conditional branching:** begin with BEQ. Add B-type immediate generation, equality comparison, next-PC selection, and squashing of younger instructions when a branch is taken.
+6. **Add loads and stores:** choose data-memory timing, add the MEM-stage interface, and handle load-use dependencies with stalls and forwarding.
+7. **Consolidate verification:** run tests for arithmetic, dependencies, taken and not-taken branches, memory, reset, and x0 behavior. Later, inspect synthesis or FPGA reports if that remains a project goal.
 
-Each step starts with a study note in this folder. We will read and discuss the concepts, agree on the behavior and interface, and only then make a small RTL change. We will explain and verify that change before moving forward.
+The learner prefers a small number of meaningful milestones, so related stage wiring can be grouped after each stage contract is clear. Do not implement the complete pipeline in one pass.
 
-1. **Instruction trace and contract:** understand `ADDI`, its RISC-V fields, the PC, and the clock-edge update. Confirm reset and instruction-memory assumptions.
-2. **Combinational versus sequential logic:** learn what changes continuously with inputs and what changes only at a clock edge. Draw the first datapath before coding it.
-3. **Small RTL building blocks:** implement and explain the PC, instruction source, register file behavior, immediate extraction, and adder in manageable pieces.
-4. **Connect the first instruction:** add only the control and datapath needed for `ADDI`; follow the instruction from fetched bits to register writeback.
-5. **Test and debug:** use a small testbench to check reset, execution, and register results. Learn to read waveforms and diagnose failures.
-6. **Extend deliberately:** add instructions in groups (for example register-register arithmetic, then branches, then memory operations), with a written explanation and tests for each group.
-7. **Measure and document:** once behavior is stable, explore synthesis or FPGA implementation and record what the reports mean. This is a later goal, not needed to understand the first CPU.
+## Existing decisions to preserve
 
-The sequence is a guide, not a commitment to implement every feature. We will keep the design focused on the learner's goals and revisit the plan when new choices arise.
+- ISA base: 32-bit RISC-V integer registers and 32-bit instructions for the current subset.
+- x0 always reads as zero and ignores writes.
+- PC reset is synchronous, active low, on the rising edge, and sets the PC to zero.
+- Register-file writes occur on the rising edge; x1 through x31 are not reset.
+- The current instruction source is external: the testbench supplies instruction bits in response to the instruction address.
+- Ordinary sequential execution advances by four bytes.
 
-## Working assumptions for the first milestone
+## Proposed initial pipeline choices
 
-- ISA family: RISC-V, 32-bit integer registers and 32-bit instructions for the initial subset.
-- Initial instruction: `ADDI` only.
-- Initial memory model: combinational instruction read for simulation and learning.
-- The `x0` architectural register reads as zero.
-- A normal 32-bit instruction advances the PC by four bytes.
-- Reset details and the exact instruction-memory interface are still to be decided before writing sequential RTL.
+These choices are a starting proposal for the pipeline-contract step; confirm or revise them before implementing the pipeline:
 
-## Questions to answer before the first RTL
+- Single-issue, in-order execution with the five stages listed above.
+- Keep the current arithmetic instruction subset for the first pipelined version.
+- Initially use a combinational instruction source for simulation. Decide separately whether FPGA block RAM timing is a later target.
+- Carry a valid bit with each stage's control/data. Reset valid bits to zero so uninitialized payload data cannot cause architectural writes. A bubble is an invalid stage entry.
+- Do not implement data memory until its read/write timing is explicitly chosen.
+- Resolve BEQ in EX as a later step, then squash younger instructions on a taken branch.
 
-- **PC reset value:** decided: reset sets the PC to address zero.
-- **Instruction source:** decided for the first milestone: the testbench supplies the instruction in response to the CPU's instruction address. This keeps the CPU logic separate from the test program.
-- **Clock edge:** decided: update CPU state on the rising edge (`posedge clk`). This is the common convention and makes the cycle boundary easy to describe.
-- **Reset:** decided: synchronous active-low reset. `rst_n == 0` asserts reset, and the CPU acts on it at a rising clock edge.
+## Choices still to make
 
-For simulation, the testbench can hold reset active through a rising edge, release it before a later rising edge, let the CPU's combinational logic settle, and inspect results after the rising edge. The testbench does not need a falling-edge CPU to coordinate safely.
+Before the first pipeline RTL, agree on the stage-register fields and their interfaces. Also decide whether the single-cycle reference remains as a separate module or is saved as a known-good version while the pipeline becomes the main CPU module. Before memory instructions, choose the data-memory timing model.
 
-We will keep these decisions and their reasoning here so the implementation follows an explicit contract.
+The related architecture explanation and stage-boundary notes are in 13-pipeline-architecture.md.
+

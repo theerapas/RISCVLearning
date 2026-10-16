@@ -4,13 +4,13 @@ A learning-focused project to design a RISC-V CPU in **SystemVerilog** and under
 
 The goal is to understand and explain each design choice, write RTL in small steps, and use simulation to check the resulting behavior.
 
-## Architecture goals
+## Architecture goal
 
-The project starts with a **single-cycle CPU**, where each instruction completes within one clock cycle. Once that design is complete, the next goal is a **pipelined CPU**, where multiple instructions overlap across processing stages.
+The project target is a **single-issue, in-order, five-stage pipelined CPU**. The completed single-cycle CPU remains a reference design. The first pipelined version will support the existing ADDI, ADD, SUB, AND, OR, and XOR instruction subset; branches and memory instructions will be added in later milestones.
 
 ```mermaid
 flowchart LR
-    A[Single-cycle CPU<br/>Understand datapath and control] --> B[Pipelined CPU<br/>Explore overlapping execution and hazards]
+    A[Single-cycle reference<br/>ADDI and R-type arithmetic] --> B[Five-stage pipeline<br/>IF, ID, EX, MEM, WB]
 ```
 
 ## Learning focus
