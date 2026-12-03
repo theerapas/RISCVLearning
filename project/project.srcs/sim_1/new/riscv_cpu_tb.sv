@@ -44,6 +44,8 @@ module riscv_cpu_tb();
             32'd16: instr_rdata = 32'h0020F2B3; // and x5, x1, x2
             32'd20: instr_rdata = 32'h0020E333; // or x6, x1, x2
             32'd24: instr_rdata = 32'h0020C3B3; // xor x7, x1, x2
+            32'd28: instr_rdata = 32'h00700013; // addi x0, x0, 7
+            32'd32: instr_rdata = 32'h06300093; // addi x1, x0, 99
             default: instr_rdata = 32'h00000013; // nop
         endcase
     end
@@ -73,6 +75,19 @@ module riscv_cpu_tb();
             $fatal(1, "Reset must invalidate ID/EX");
         if (dut.exmem_valid !== 1'b0)
             $fatal(1, "Reset must invalidate EX/MEM");
+        if (dut.memwb_valid !== 1'b0 || dut.wb_write_enable !== 1'b0)
+            $fatal(1, "Reset must invalidate MEM/WB and block writes");
+    endtask
+
+    task automatic check_pending_write(
+        input logic [4:0] expected_rd,
+        input logic [31:0] expected_result
+    );
+        if (dut.memwb_valid !== 1'b1 || dut.wb_write_enable !== 1'b1)
+            $fatal(1, "MEM/WB must have a pending write for x%0d", expected_rd);
+        if (dut.memwb_rd !== expected_rd || dut.memwb_result !== expected_result)
+            $fatal(1, "MEM/WB got x%0d = %0d, expected x%0d = %0d",
+                   dut.memwb_rd, dut.memwb_result, expected_rd, expected_result);
     endtask
 
     task automatic check_execute(
@@ -109,8 +124,8 @@ module riscv_cpu_tb();
         @(negedge clk);
         rst_n = 1'b1;
         check_fetch(32'd0, 32'h00C00093);
-        if (dut.idex_valid !== 1'b0 || dut.exmem_valid !== 1'b0)
-            $fatal(1, "ID/EX and EX/MEM must still be bubbles on the first fetch edge");
+        if ({dut.idex_valid, dut.exmem_valid, dut.memwb_valid} !== 3'b000)
+            $fatal(1, "The later pipeline stages must still be bubbles on the first fetch edge");
         check_fetch(32'd4, 32'h00A00113);
         check_addi_decode(32'd0, 5'd1, 32'd12);
         if (dut.exmem_valid !== 1'b0)
@@ -122,21 +137,43 @@ module riscv_cpu_tb();
         if (dut.idex_valid !== 1'b0)
             $fatal(1, "R-type ADD at PC 8 must be a bubble in the ADDI-only decoder");
         check_execute(5'd2, 32'd10);
+        check_pending_write(5'd1, 32'd12);
+        if (dut.rf.registers[1] === 32'd12)
+            $fatal(1, "x1 must wait for the writeback edge after entering MEM/WB");
         check_fetch(32'd16, 32'h0020F2B3);
         if (dut.exmem_valid !== 1'b0)
             $fatal(1, "The unsupported R-type ADD must propagate as a bubble into EX/MEM");
+        check_pending_write(5'd2, 32'd10);
+        if (dut.rf.registers[1] !== 32'd12 || dut.rf.registers[2] === 32'd10)
+            $fatal(1, "The first writeback edge must commit x1 before x2");
+        check_fetch(32'd20, 32'h0020E333);
+        if (dut.rf.registers[2] !== 32'd10)
+            $fatal(1, "The next writeback edge must commit x2 = 10");
+        if (dut.memwb_valid !== 1'b0 || dut.wb_write_enable !== 1'b0)
+            $fatal(1, "A bubble in MEM/WB must disable the register-file write port");
+
+        repeat (5) @(posedge clk);
+        #1;
+        check_pending_write(5'd0, 32'd7);
+        @(posedge clk);
+        #1;
+        if (dut.id_rs1_value !== 32'd0)
+            $fatal(1, "x0 must still read as zero after an attempted write");
+        check_pending_write(5'd1, 32'd99);
 
         @(negedge clk);
         rst_n = 1'b0;
         check_reset();
+        if (dut.rf.registers[1] !== 32'd12 || dut.rf.registers[2] !== 32'd10)
+            $fatal(1, "Reset must cancel the pending x1 write and preserve committed values");
         @(negedge clk);
         rst_n = 1'b1;
         check_fetch(32'd0, 32'h00C00093);
 
-        if (dut.idex_valid !== 1'b0 || dut.exmem_valid !== 1'b0)
-            $fatal(1, "ID/EX and EX/MEM must be empty on the first fetch after restarting");
+        if ({dut.idex_valid, dut.exmem_valid, dut.memwb_valid} !== 3'b000)
+            $fatal(1, "The later stages must still be empty on the first fetch after restarting");
 
-        $display("CPU fetch, ADDI decode, and execute checks passed");
+        $display("CPU ADDI pipeline and writeback checks passed");
         $finish;
     end
 endmodule

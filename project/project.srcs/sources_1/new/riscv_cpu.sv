@@ -57,6 +57,12 @@ module riscv_cpu(
     logic [4:0] exmem_rd;
     logic exmem_reg_write;
 
+    logic memwb_valid;
+    logic [31:0] memwb_result;
+    logic [4:0] memwb_rd;
+    logic memwb_reg_write;
+    logic wb_write_enable;
+
     assign next_pc = instr_addr + 32'd4;
 
     program_counter pc_state (
@@ -86,9 +92,9 @@ module riscv_cpu(
 
     register_file rf (
         .clk(clk),
-        .write_enable(1'b0),
-        .write_address(5'd0),
-        .write_data(32'd0),
+        .write_enable(wb_write_enable),
+        .write_address(memwb_rd),
+        .write_data(memwb_result),
         .read_address1(id_rs1),
         .read_address2(5'd0),
         .read_data1(id_rs1_value),
@@ -132,5 +138,20 @@ module riscv_cpu(
             end
         end
     end
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            memwb_valid <= 1'b0;
+        end else begin
+            memwb_valid <= exmem_valid;
+            if (exmem_valid) begin
+                memwb_result <= exmem_result;
+                memwb_rd <= exmem_rd;
+                memwb_reg_write <= exmem_reg_write;
+            end
+        end
+    end
+
+    assign wb_write_enable = rst_n && memwb_valid && memwb_reg_write;
 
 endmodule

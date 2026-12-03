@@ -99,3 +99,11 @@ Check that EX/MEM starts with bubbles, then holds result `12` with `rd=x1` and r
 
 XSim 2025.2 passed the CPU fetch, decode, and execute checks and the standalone ALU test. The CPU test observed the two result and destination pairs on consecutive edges, then the propagated bubble. Fetch through EX/MEM now forms a tested checkpoint. The next step will pass the result through MEM/WB and gate the register file's write port using the valid and write controls from that stage.
 
+### Writeback step — complete the ADDI path
+
+The MEM stage passes arithmetic results through because this version has no data-memory operations. On a rising edge, MEM/WB captures the result, `rd`, and register-write control from a valid EX/MEM entry. The register file uses the current MEM/WB outputs before the next rising edge. Connect its write enable to `rst_n && memwb_valid && memwb_reg_write`, and reuse the register file's existing rule that writes to `x0` have no effect.
+
+If an instruction is first fetched at edge 1, it reaches ID/EX at edge 2, EX/MEM at edge 3, and MEM/WB at edge 4. Its result writes to the register file at edge 5. Test that `x1=12` and `x2=10` commit on consecutive edges, and that the following bubble disables writes. Use `addi x0, x0, 7` to check that `x0` still reads as zero. Then assert reset while a write of `99` to `x1` is pending. The reset edge must cancel that write and leave the previous `x1=12` and `x2=10` intact, since the register file has no reset for its general-purpose values.
+
+XSim 2025.2 passed the CPU writeback test and the standalone register-file test. The CPU test observed `x1=12` and `x2=10` on separate edges, no write enable from the following bubble, and a zero read after the attempted `x0` write. Reset canceled the pending `x1=99` write. This is a checkpoint for independent `ADDI` instructions. Dependent instructions need forwarding or another hazard-handling mechanism when a consumer reads before its producer writes back.
+
