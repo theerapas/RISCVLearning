@@ -2,9 +2,9 @@
 
 ## Project goal
 
-Build a single-issue, in-order, five-stage pipelined RISC-V CPU in SystemVerilog. The completed single-cycle CPU is a learning reference and a source of already working components; it is no longer the final project architecture.
+Build a single-issue, in-order, five-stage pipelined RISC-V CPU in SystemVerilog and use it to study acceleration of signed INT8 dot products for a small dense inference layer. The completed single-cycle CPU provides a reference for the original arithmetic instructions and reusable components.
 
-The first pipelined version will support the instruction subset already implemented and verified in the reference CPU: ADDI, ADD, SUB, AND, OR, and XOR. Branches and loads/stores can be added after the arithmetic pipeline works.
+The first pipelined version will support the original arithmetic subset of ADDI, ADD, SUB, AND, OR, and XOR. The [two-week INT8 study plan](14-int8-dot-product.md) puts a verified standalone benchmark first, then schedules CPU integration after dependent arithmetic passes. Branches and loads/stores are follow-on milestones for a benchmark that includes data-memory traffic.
 
 ## Current reference design
 
@@ -32,9 +32,9 @@ Pipeline registers between stages preserve each instruction's PC, operand values
 2. **Build the pipeline skeleton:** add stage registers and valid/bubble handling, then verify that instructions and their PCs advance through the stages.
 3. **Pipeline the existing arithmetic subset:** carry decode and operands into execute, carry the result and write controls toward writeback, and commit results in order. Start with independent instructions.
 4. **Handle data hazards:** add forwarding from later pipeline stages to execute inputs. Test dependent instructions and verify that the newest older result is selected.
-5. **Add conditional branching:** begin with BEQ. Add B-type immediate generation, equality comparison, next-PC selection, and squashing of younger instructions when a branch is taken.
-6. **Add loads and stores:** choose data-memory timing, add the MEM-stage interface, and handle load-use dependencies with stalls and forwarding.
-7. **Consolidate verification:** run tests for arithmetic, dependencies, taken and not-taken branches, memory, reset, and x0 behavior. Later, inspect synthesis or FPGA reports if that remains a project goal.
+5. **Try the INT8 CPU demo.** After the standalone datapath is verified and the pipeline can handle dependencies, compare scalar `MUL` and `ADD` with a custom packed dot product and `ADD` in a short straight-line kernel.
+6. **Extend the benchmark to data memory.** When ready, add loads and stores, choose their timing, and handle load-use dependencies. Add BEQ with EX-stage resolution and squashing of younger instructions to support a looped workload.
+7. **Report results at each scope.** Compare verified outputs and cycles, and pair each timing or utilization figure with the hardware configuration it measures.
 
 The learner prefers a small number of meaningful milestones, so related stage wiring can be grouped after each stage contract is clear. Do not implement the complete pipeline in one pass.
 

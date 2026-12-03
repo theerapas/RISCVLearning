@@ -28,7 +28,7 @@ A pipeline register sits between each adjacent pair of stages: IF/ID, ID/EX, EX/
 
 Begin with the currently verified instruction subset: ADDI, ADD, SUB, AND, OR, XOR. Do not add branches or data memory to the first pipeline version. This keeps the first challenge focused on stage boundaries, control/data alignment, register writeback, and forwarding.
 
-Use independent instructions to verify basic stage flow before testing dependencies. Then use dependent instructions to verify forwarding. Add BEQ only after the arithmetic pipeline behaves correctly. Add load/store instructions after choosing data-memory timing.
+Use independent instructions to verify basic stage flow before testing dependencies. Then use dependent instructions to verify forwarding. Once dependent arithmetic passes, the [INT8 plan](14-int8-dot-product.md) calls for a straight-line CPU demo with a scalar multiply and a custom packed dot product. BEQ and data memory remain later milestones. Choose data-memory timing before adding loads and stores.
 
 ## Proposed design choices to review
 

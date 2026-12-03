@@ -1,26 +1,16 @@
-# RISC-V CPU in SystemVerilog
+# RISC-V INT8 Dot-Product Acceleration
 
-A learning-focused project to design a RISC-V CPU in **SystemVerilog** and understand how a processor works from instruction encoding to hardware execution.
+This SystemVerilog project asks how much faster a four-lane INT8 dot product can compute the outputs of a small dense layer, and what FPGA resources and clock timing that speed costs. The demo computes four 32-bit sums from one 16-element input vector and a 4×16 weight matrix.
 
-The goal is to understand and explain each design choice, write RTL in small steps, and use simulation to check the resulting behavior.
+The first benchmark compares a one-lane datapath that reuses a multiplier with a four-lane datapath that evaluates four products in parallel. Both take the same packed input words and must produce identical results. The follow-on goal is to run a custom packed dot-product instruction on the RISC-V pipeline and compare it with scalar multiplication and addition on the same core.
 
-## Architecture goal
+## Project status
 
-The project target is a **single-issue, in-order, five-stage pipelined CPU**. The completed single-cycle CPU remains a reference design. The first pipelined version will support the existing ADDI, ADD, SUB, AND, OR, and XOR instruction subset; branches and memory instructions will be added in later milestones.
+The `single_cycle` branch contains the arithmetic reference CPU. The five-stage pipeline on `main` is at instruction fetch and the IF/ID register. Both clocked dot-product variants pass their standalone XSim checks. The full-layer benchmark and CPU instruction are planned milestones.
 
-```mermaid
-flowchart LR
-    A[Single-cycle reference<br/>ADDI and R-type arithmetic] --> B[Five-stage pipeline<br/>IF, ID, EX, MEM, WB]
-```
+## Two-week target
 
-## Learning focus
-
-- **Computer architecture:** instruction decoding, register files, arithmetic and logic, memory access, and control flow.
-- **RTL design:** combinational and sequential logic, clocked state updates, and module interfaces.
-- **Verification:** self-checking testbenches, waveform analysis, and debugging in simulation.
-- **Pipelining:** instruction dependencies, hazards, and the tradeoffs involved in overlapping execution.
-
-Design reasoning, examples, and verification decisions are recorded in the [study notebook](study/). The instruction subset and architecture details are chosen incrementally as the project develops.
+Finish with a reproducible four-output demo, a one-lane versus four-lane cycle comparison, and a short explanation of the tradeoffs. Add Vivado implementation results when timing and utilization reports are available. Attempt the CPU instruction demo once dependent arithmetic passes through the pipeline. The [two-week study plan](study/14-int8-dot-product.md) lists the daily checkpoints, benchmark rules, and finish criteria.
 
 ## Tools and repository
 

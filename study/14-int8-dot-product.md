@@ -1,0 +1,122 @@
+# INT8 dot products for a small dense layer
+
+## Goal and finish line
+
+Measure how much latency a four-lane dot product saves over one multiplier reused across four lanes, and what that parallelism costs in timing and FPGA resources. The two-week deliverable is a standalone SystemVerilog demo with identical checked outputs, reproducible XSim cycle counts, and a short write-up. Add Vivado timing and resource results if implementation completes. CPU integration is the next target within the timebox if the pipeline is ready.
+
+Budget ten focused sessions of roughly two hours each across fourteen calendar days. Keep four days free for catch-up. This estimate assumes Vivado/XSim is available locally and the first session can run a small simulation. If time is tighter, prioritize Sessions 1–5 and 10. The learner confirms the proposed interfaces and timing at each checkpoint before writing RTL.
+
+## Workload and arithmetic
+
+One input has 16 signed 8-bit values. The weight matrix has four rows with 16 signed 8-bit weights each. Output `j` is `sum(x[i] * W[j][i], i=0..15)`, held in a signed 32-bit integer. This is the accumulation kernel of a quantized dense layer. Use zero-point zero for both operands and omit bias, activation, and output requantization from the demo. [Integer-only inference research](https://openaccess.thecvf.com/content_cvpr_2018/papers/Jacob_Quantization_and_Training_CVPR_2018_paper.pdf#page=4)
+
+Start with a four-element dot product. For `[2, -3, 4, 1]` and `[-5, 6, 0, -2]`, the result is `-10 - 18 + 0 - 2 = -30`. Pack lane 0 into bits `[7:0]` and lane 3 into `[31:24]`. The two words in this example are `0x0104FD02` and `0xFE0006FB`. Each byte slice must be interpreted as signed. A signed 16-bit value can hold each product. Extend products to 32 bits before summing so four products of `(-128) × (-128)` produce `65536` exactly.
+
+Each row uses four packed word pairs. Sum the four partial results to get one output, and repeat for all four rows. The complete layer has 16 packed transactions and 64 individual products.
+
+### Session 1 checkpoint
+
+Start by decoding one byte. In signed 8-bit two's complement, a byte with its top bit set represents its unsigned value minus 256. For example, `8'hFF` is unsigned 255 and signed −1. A hexadecimal literal records the bit pattern. Its interpretation determines the numerical value used in arithmetic.
+
+Predict the unsigned and signed values of `8'hFD`, then predict its product with `8'h06` when both operands are signed. Check the prediction together before moving to four-byte packing and the reference calculation. When setting up XSim, use the existing standalone `alu_tb` as the smoke test. It has no dependency on pipeline writeback or on the dot-product design.
+
+The first checkpoint produced `253` unsigned, `-3` signed, and `-18` after multiplication by `6`. The packing exercise put `[6, -3, 0, 1]` into `32'h0100FD06` with lane 0 in bits `[7:0]`.
+
+### First reference check
+
+Use `[6, -3, 0, 1]` and `[-2, 4, 7, 5]` as the first input pair. Predict the sum of the four products by hand. The proposed reference will read the two unpacked signed byte arrays, extend each operand to a signed 32-bit value, and add the four products to a signed 32-bit sum initialized to zero. Compare the result with the hand calculation. Keeping packing out of the reference lets this calculation serve as an independent check of the packed datapath later.
+
+The hand calculation was `-12 - 12 + 0 + 5 = -19`. XSim 2025.2 passed both `alu_tb` and [the first reference testbench](../project/project.srcs/sim_1/new/int8_reference_tb.sv). The reference uses separate 32-bit signed assignments to make sign extension visible before multiplication. The original reference-only check finished at simulated time zero because it had no clock or timed events.
+
+### Reference accumulation boundary
+
+Use `8'sh80` for every signed byte in both arrays. One product `(-128) × (-128)` is `16384`, which fits in a signed 16-bit value. Four products sum to `65536`, one above the signed 17-bit maximum. Run the original mixed-sign case and this boundary case through the same reference calculation. The checks expect `-19` and `65536`, respectively.
+
+XSim 2025.2 reported both expected results. The testbench uses one task for both checks and initializes the sum on each call. That lets each case start from zero even when the previous result was negative. These two checks complete Session 1's reference calculation. Session 2 starts with the packed datapath interface and signed byte extraction.
+
+### Session 2 first step — extract one signed lane
+
+The proposed arithmetic interface takes two packed 32-bit words and returns one signed 32-bit dot product. Start by extracting lane 1 from both words. With lane 0 at the low byte, lane 1 uses bits `[15:8]`. A SystemVerilog part-select is unsigned. Assign the selected bits to a same-width `logic signed [7:0]` signal so later arithmetic uses the signed byte value. For the focused check, use `32'h0100FD06` and `32'h050704FE`. The selected bytes are `FD` and `04`, with signed values of `-3` and `4`. Their product is `-12`. Review the extraction before building the other lanes or the adder tree.
+
+The learner chose `assign lane_a = data_A[15:8];` for the first operand. A standalone XSim probe confirmed that the slice displays as `FD` in hex and `253` in unsigned decimal. After assignment to the signed byte and extension to 32 bits, it displays as `-3`. This probe checked extraction and sign extension for the first operand. The two-operand multiply belongs to the next check.
+
+### Session 2 second step — multiply one signed lane
+
+Build a combinational `int8_lane_product` module. It takes two signed 8-bit operands and produces a signed 16-bit product. Every signed byte product fits within 16 bits. The future `int8_dot4` module will select the bytes and connect one copy of this multiplier per lane. For this step the testbench selects lane 1 from two packed fixture words and drives the multiplier. Check `FD × 04 = -12` to verify signed interpretation and `80 × 80 = 16384` to verify the result keeps the full product width. The inputs and product settle without a clock.
+
+XSim 2025.2 passed both cases in [the lane testbench](../project/project.srcs/sim_1/new/int8_lane_product_tb.sv). The continuous assignment updates the product when either signed byte changes. The testbench waits one simulated nanosecond after each input change to let combinational updates settle before checking the value. That delay belongs to the testbench. The next step is to widen the lane products before adding them together.
+
+### Session 2 third step — add four lane products
+
+Build a combinational `int8_dot4` module with two packed 32-bit inputs and one signed 32-bit output. A generate loop connects four instances of `int8_lane_product`. Lane `i` reads eight bits starting at bit `8*i`. Sign-extend each 16-bit product to 32 bits before adding pairs `(0 + 1)` and `(2 + 3)`, then add the two partial sums. Two maximum products sum to `32768`, which needs 17 signed bits. Widening before addition prevents overflow in those intermediate sums.
+
+Extend the reference testbench to compare the packed module against the reference computed directly from signed arrays. Check the known mixed-sign and boundary vectors, then use one active input lane at a time with distinct weights. A lane mismatch would select the wrong weight. Include an all-zero input to verify the result when no lane contributes.
+
+XSim 2025.2 passed all seven cases in [the reference comparison](../project/project.srcs/sim_1/new/int8_reference_tb.sv) and both checks in the one-lane testbench. The testbench packs bytes with concatenation, while the module unpacks them with an indexed part-select. The generate loop creates four hardware instances during elaboration. Each addition is combinational. These tests check arithmetic correctness. The clocked wrappers are needed for cycle measurements.
+
+### Session 3 first step — register the four-lane result
+
+Use `request_valid` and `request_ready` to accept two packed operands on a rising edge, and `response_valid` and `response_ready` to consume the result on a rising edge. The four-lane datapath evaluates the input words before the request edge. On acceptance, capture its result and raise `response_valid`. The earliest response handshake is the next rising edge. Hold the result and validity until the sink accepts the response. For this first interface, no new request is accepted while a response is pending, including the edge that consumes it.
+
+Use synchronous active-low reset, matching the CPU convention. Clear response validity on reset and keep request readiness low while reset is asserted. The stored result has meaning only when `response_valid` is high. The first test checks reset, acceptance and result visibility, a stalled response while a new request is offered, and acceptance of that request after the first result is consumed. The one-lane baseline will reuse this handshake and advance through four products on successive clock edges.
+
+The [clocked testbench](../project/project.srcs/sim_1/new/int8_dot4_clocked_tb.sv) passed in XSim 2025.2. While the sink stalled the `-19` response, the source offered an input pair whose result was `65536`. The registered output stayed at `-19` and `request_ready` stayed low. Once the first result was consumed, the next request was accepted on the following edge and produced `65536`. The always-ready case has one cycle from acceptance to response transfer. This is a cycle count for this interface, independent of FPGA timing closure.
+
+### Session 3 second step — reuse one multiplier
+
+Build `int8_dot4_serial` with the same ports and handshake as the clocked four-lane design. In `IDLE`, accept one request, capture both packed words, and clear the accumulator and two-bit lane index. In `WORK`, use the index to select a signed byte from each saved word, multiply the bytes with one instance of `int8_lane_product`, sign-extend the product to 32 bits, and add it to the accumulator. The fourth work edge adds lane 3 and changes the state to `RESPONSE`. In `RESPONSE`, hold the accumulator as the result until the sink accepts it. Reset returns to `IDLE`.
+
+If the request is accepted on edge N, the four work edges are N+1 through N+4. A ready sink can consume the result on N+5. The focused test checks that no result is offered during the first three work edges, that captured operands survive live input changes, and that a pending result holds even when a second request is waiting. It also checks that the accumulator starts at zero for the second request.
+
+The [serial testbench](../project/project.srcs/sim_1/new/int8_dot4_serial_tb.sv) passed in XSim 2025.2. It saw `-19` after four work edges despite changing the live inputs during the calculation, and `65536` from the following request. The always-ready case took five cycles from request acceptance to response transfer. The next step is to drive the same full layer through both designs and measure elapsed cycles using the same rules.
+
+## Proposed standalone design
+
+Use the same clocked interface for both versions. A request handshake accepts two packed 32-bit operands. A response handshake returns one signed 32-bit partial sum. Use one outstanding request at a time for the initial comparison. Specify reset, when the request is accepted, and how the response is held until consumed in the step note before implementing the wrapper.
+
+| Variant | Work per request | Design question |
+| --- | --- | --- |
+| One lane | Capture both words, select one byte pair per work cycle, and accumulate across four work cycles. | How many cycles does reusing one multiplier cost? |
+| Four lanes | Evaluate the four signed products in parallel and combine them with pairwise adds. Use one registered result step as the first design. | Is the reduction in cycles worth the extra logic and any longer critical path? |
+
+Reuse the same SystemVerilog driver and scoreboard. Let the driver feed the same packed operands in the same order to each unit and accumulate the partial sums into the four row results. Keep the arithmetic function separate from the four-lane handshake wrapper so the CPU can reuse it with its own stage registers.
+
+## Verification and measurement
+
+1. Write a reference using simple signed multiplication and addition, then check the hand-computed example. For the full layer, compute the reference from the original signed arrays before packing so a packing mistake can fail the comparison.
+2. Test zero operands, mixed signs, `-128` and `127`, and identical `-128` values in all four lanes. Test each lane individually with distinct values to expose byte-order mistakes. Add a deterministic set of mixed inputs once the directed checks pass.
+3. Verify reset, a response held under backpressure, and consecutive transactions. Compare every partial result and all four final sums. Put a timeout on the driver so a missing handshake reports a failure.
+4. Record single-request latency as the difference between request and response handshake cycle indices. Count elapsed cycles from the first request handshake to the last response handshake with the same always-ready sink and driver policy for both variants. Include all 16 transactions and any handshake gaps. Label this *standalone kernel cycles*. The testbench performs row accumulation and supplies prepacked data. Report the excluded packing, data-memory traffic, and row accumulation explicitly.
+5. For FPGA measurements, use separate builds with the same project part (`xc7k70tfbv676-1`), comparable registered boundaries, clock constraint, and implementation settings. Keep the output observable so Vivado keeps the datapath. Record LUTs, flip-flops, DSPs, and timing slack after routing. If both variants meet timing at the same tested period, compare elapsed time at that period. If testing different periods, report the actual timing-closed period for each and multiply it by its measured cycle count. The XSim clock stimulus alone does not establish hardware clock speed. [Vivado timing signoff guide](https://docs.amd.com/r/en-US/ug906-vivado-design-analysis/Verifying-Timing-Signoff)
+
+## Two-week schedule
+
+| Session | Work | Checkpoint before moving on |
+| --- | --- | --- |
+| 1 | Run a small XSim smoke test. Review signed byte packing, hand-calculate the example, and agree on the request/response behavior. Make the unpacked reference. | The reference gives `-30` for the example and `65536` for the all-`-128` case. |
+| 2 | Build the four-lane arithmetic function and test it on directed inputs. | Each lane, each sign combination, and the positive extreme pass. |
+| 3 | Build the one-lane datapath and the common transaction interface. | Both variants match at the transaction boundary. Reset and a delayed response pass. |
+| 4 | Feed the 4×16 workload through both variants and record the first cycle comparison. | Four outputs match the independent reference and the cycle-count window is reproducible. |
+| 5 | Freeze a passing standalone demo. Try matching Vivado builds and start a draft results table. | The demo reruns from a documented procedure. Save reports or record the specific build blocker. |
+| 6 | Review fetch and write a pipeline-aware smoke test. Carry decode and operands into ID/EX. | PC and instruction pairing are correct, and decode handles the first arithmetic example. |
+| 7 | Pass results through EX/MEM and MEM/WB. Verify writes from independent instructions before testing hazards. | Expected register results commit in order. Invalid entries and x0 writes have no effect. |
+| 8 | Add forwarding and check consecutive dependencies, priority when two older instructions target the same register, and operands read while WB updates the register file. | The arithmetic regression passes for both independent and dependent sequences. |
+| 9 | If Session 8 passes, add and verify scalar `MUL` and one custom packed dot-product instruction in separate steps. Start with a four-element CPU check. Otherwise use this session for the standalone reports and demo. | Both instruction sequences produce the same result, or the standalone results are ready to publish. |
+| 10 | Rerun the demo, publish measured results in the README, capture one annotated waveform, and rehearse the explanation. | A reader can reproduce the comparison and identify what the numbers include. |
+
+The current CPU testbench uses the single-cycle core's internal signals and timing. Session 6 needs a pipeline-aware check that observes stage behavior and eventually architectural writeback. The reference stays available on `single_cycle`.
+
+## CPU integration and later work
+
+When the pipeline is ready, start with a four-term dot product computed two ways on the same pipeline. Use scalar `MUL` and `ADD` with sign-extended byte operands, then a custom instruction that reads two packed registers and writes a signed 32-bit sum through normal writeback. Use an unrolled testbench program and prepared registers initially. Review operand setup, the custom encoding, EX latency, and forwarding behavior before implementing either instruction. Compare the two compute windows from first kernel fetch through final result writeback, excluding fixture setup for both. Verify that a following instruction can consume the packed result correctly.
+
+Extend to the full 4×16 workload on the CPU after the four-element check. Data memory, a branch loop, and a benchmark that includes loads and packing are later improvements. Treat the standalone comparison, the CPU compute-only comparison, and any future full workload measurements as distinct experiments with their own baselines.
+
+## Learning workflow for each step
+
+Use Thai for explanations and discussion in chat. Keep repository documentation and study notes in English. Repeat the following four phases for each small change.
+
+1. **Understand.** Start with the goal and one concept. Work through a small example by hand, then explain or predict the behavior in your own words.
+2. **Plan.** Agree on the interface, expected behavior, design choice, and first check. Record them in the English study note and review them together before writing RTL.
+3. **Build.** Work on the agreed change and run the focused test. Ask AI for hints and review of signedness, signal widths, valid bits, or edge timing. If XSim fails, start with the first failing check and the relevant waveform signals.
+4. **Look back.** Compare the result with your prediction. Record what happened, what changed, and why the test catches the issue. Explain one takeaway in your own words before moving to the next major concept.
