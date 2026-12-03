@@ -48,48 +48,95 @@ module riscv_cpu_tb();
         endcase
     end
 
-    task automatic run_and_check(
-        input logic [31:0] expected_result,
-        input logic [4:0] expected_rd,
-        input logic [31:0] expected_next_pc
+    task automatic check_fetch(
+        input logic [31:0] expected_pc,
+        input logic [31:0] expected_instr
     );
-    begin
-        #1;
-        if (dut.write_enable !== 1'b1)
-            $fatal(1, "Write enable is low at PC %0d", instr_addr);
-        if (dut.alu_result !== expected_result)
-            $fatal(1, "ALU result at PC %0d is %h, expect %h", instr_addr, dut.alu_result, expected_result);
-
         @(posedge clk);
         #1;
-        if (instr_addr !== expected_next_pc)
-            $fatal(1, "PC is %0d, expect %0d", instr_addr, expected_next_pc);
-        if (dut.rf.registers[expected_rd] !== expected_result)
-            $fatal(1, "x%0d is %h, expect %h", expected_rd, dut.rf.registers[expected_rd], expected_result);
-    end
+        if (dut.ifid_valid !== 1'b1)
+            $fatal(1, "IF/ID must be valid after fetching PC %0d", expected_pc);
+        if (dut.ifid_pc !== expected_pc || dut.ifid_instr !== expected_instr)
+            $fatal(1, "IF/ID got PC %0d and instruction %h, expected PC %0d and instruction %h",
+                   dut.ifid_pc, dut.ifid_instr, expected_pc, expected_instr);
+        if (instr_addr !== (expected_pc + 32'd4))
+            $fatal(1, "Fetch address is %0d, expected %0d", instr_addr, expected_pc + 32'd4);
+    endtask
+
+    task automatic check_reset;
+        @(posedge clk);
+        #1;
+        if (instr_addr !== 32'd0 || dut.ifid_valid !== 1'b0)
+            $fatal(1, "Reset got PC %0d and IF/ID valid %b, expected both zero",
+                   instr_addr, dut.ifid_valid);
+        if (dut.idex_valid !== 1'b0)
+            $fatal(1, "Reset must invalidate ID/EX");
+        if (dut.exmem_valid !== 1'b0)
+            $fatal(1, "Reset must invalidate EX/MEM");
+    endtask
+
+    task automatic check_execute(
+        input logic [4:0] expected_rd,
+        input logic [31:0] expected_result
+    );
+        if (dut.exmem_valid !== 1'b1 || dut.exmem_reg_write !== 1'b1)
+            $fatal(1, "EX/MEM must carry a valid register write for x%0d", expected_rd);
+        if (dut.exmem_rd !== expected_rd || dut.exmem_result !== expected_result)
+            $fatal(1, "EX/MEM got x%0d = %0d, expected x%0d = %0d",
+                   dut.exmem_rd, dut.exmem_result, expected_rd, expected_result);
+    endtask
+
+    task automatic check_addi_decode(
+        input logic [31:0] expected_pc,
+        input logic [4:0] expected_rd,
+        input logic [31:0] expected_immediate
+    );
+        if (dut.idex_valid !== 1'b1 || dut.idex_pc !== expected_pc)
+            $fatal(1, "Expected a valid ID/EX entry for PC %0d, got valid %b and PC %0d",
+                   expected_pc, dut.idex_valid, dut.idex_pc);
+        if (dut.idex_rs1 !== 5'd0 || dut.idex_rs1_value !== 32'd0)
+            $fatal(1, "ADDI at PC %0d must read x0 as zero", expected_pc);
+        if (dut.idex_rd !== expected_rd || dut.idex_immediate !== expected_immediate)
+            $fatal(1, "ADDI at PC %0d decoded rd %0d and immediate %h, expected rd %0d and immediate %h",
+                   expected_pc, dut.idex_rd, dut.idex_immediate, expected_rd, expected_immediate);
+        if (dut.idex_alu_op !== 3'b000 || dut.idex_use_imm !== 1'b1 || dut.idex_reg_write !== 1'b1)
+            $fatal(1, "ADDI at PC %0d must select add, use the immediate, and request writeback", expected_pc);
     endtask
 
     initial begin
         rst_n = 1'b0;
-        @(posedge clk);
-        #1;
-        if(instr_addr !== 32'd0)
-            $fatal(1,"Reset failed, PC is %h, expect 0",instr_addr);
-        if(dut.write_enable !== 1'b0)
-            $fatal(1,"write_enable should be 0 during reset");
-
+        check_reset();
         @(negedge clk);
         rst_n = 1'b1;
-        
-        run_and_check(32'd12, 5'd1, 32'd4);
-        run_and_check(32'd10, 5'd2, 32'd8);
-        run_and_check(32'd22, 5'd3, 32'd12);
-        run_and_check(32'd2,  5'd4, 32'd16);
-        run_and_check(32'd8,  5'd5, 32'd20);
-        run_and_check(32'd14, 5'd6, 32'd24);
-        run_and_check(32'd6,  5'd7, 32'd28);
+        check_fetch(32'd0, 32'h00C00093);
+        if (dut.idex_valid !== 1'b0 || dut.exmem_valid !== 1'b0)
+            $fatal(1, "ID/EX and EX/MEM must still be bubbles on the first fetch edge");
+        check_fetch(32'd4, 32'h00A00113);
+        check_addi_decode(32'd0, 5'd1, 32'd12);
+        if (dut.exmem_valid !== 1'b0)
+            $fatal(1, "EX/MEM must still be a bubble when the first ADDI enters ID/EX");
+        check_fetch(32'd8, 32'h002081B3);
+        check_addi_decode(32'd4, 5'd2, 32'd10);
+        check_execute(5'd1, 32'd12);
+        check_fetch(32'd12, 32'h40208233);
+        if (dut.idex_valid !== 1'b0)
+            $fatal(1, "R-type ADD at PC 8 must be a bubble in the ADDI-only decoder");
+        check_execute(5'd2, 32'd10);
+        check_fetch(32'd16, 32'h0020F2B3);
+        if (dut.exmem_valid !== 1'b0)
+            $fatal(1, "The unsupported R-type ADD must propagate as a bubble into EX/MEM");
 
-        $display("CPU ALU checks passed");
+        @(negedge clk);
+        rst_n = 1'b0;
+        check_reset();
+        @(negedge clk);
+        rst_n = 1'b1;
+        check_fetch(32'd0, 32'h00C00093);
+
+        if (dut.idex_valid !== 1'b0 || dut.exmem_valid !== 1'b0)
+            $fatal(1, "ID/EX and EX/MEM must be empty on the first fetch after restarting");
+
+        $display("CPU fetch, ADDI decode, and execute checks passed");
         $finish;
     end
 endmodule

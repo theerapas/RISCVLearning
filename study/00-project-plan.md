@@ -28,7 +28,7 @@ Pipeline registers between stages preserve each instruction's PC, operand values
 
 ## Learning roadmap
 
-1. **Set the pipeline contract:** confirm the five-stage, single-issue, in-order organization; define stage-register contents, reset behavior, bubble representation, and the initial instruction-source timing before RTL changes.
+1. **Translate the pipeline contract into RTL interfaces:** define the stage-register signals and their clocked update behavior using the agreed stage fields, reset behavior, valid bits, and instruction-source timing.
 2. **Build the pipeline skeleton:** add stage registers and valid/bubble handling, then verify that instructions and their PCs advance through the stages.
 3. **Pipeline the existing arithmetic subset:** carry decode and operands into execute, carry the result and write controls toward writeback, and commit results in order. Start with independent instructions.
 4. **Handle data hazards:** add forwarding from later pipeline stages to execute inputs. Test dependent instructions and verify that the newest older result is selected.
@@ -47,20 +47,18 @@ The learner prefers a small number of meaningful milestones, so related stage wi
 - The current instruction source is external: the testbench supplies instruction bits in response to the instruction address.
 - Ordinary sequential execution advances by four bytes.
 
-## Proposed initial pipeline choices
-
-These choices are a starting proposal for the pipeline-contract step; confirm or revise them before implementing the pipeline:
+## Agreed initial pipeline choices
 
 - Single-issue, in-order execution with the five stages listed above.
 - Keep the current arithmetic instruction subset for the first pipelined version.
 - Initially use a combinational instruction source for simulation. Decide separately whether FPGA block RAM timing is a later target.
-- Carry a valid bit with each stage's control/data. Reset valid bits to zero so uninitialized payload data cannot cause architectural writes. A bubble is an invalid stage entry.
+- Carry a valid bit with each stage's control/data. Reset valid bits to zero so uninitialized payload data cannot cause architectural writes. A bubble is an invalid stage entry with no architectural side effects.
 - Do not implement data memory until its read/write timing is explicitly chosen.
 - Resolve BEQ in EX as a later step, then squash younger instructions on a taken branch.
 
 ## Choices still to make
 
-Before the first pipeline RTL, agree on the stage-register fields and their interfaces. Also decide whether the single-cycle reference remains as a separate module or is saved as a known-good version while the pipeline becomes the main CPU module. Before memory instructions, choose the data-memory timing model.
+The single-cycle reference is saved in the single_cycle Git branch. The main branch is for the pipelined CPU. Before memory instructions, choose the data-memory timing model.
 
 The related architecture explanation and stage-boundary notes are in 13-pipeline-architecture.md.
 

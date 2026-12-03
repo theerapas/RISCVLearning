@@ -28,14 +28,36 @@ module riscv_cpu(
     );
 
     logic [31:0] next_pc;
-    logic [31:0] rs1_value;
-    logic [31:0] rs2_value;
-    logic [31:0] immediate;
-    logic write_enable;
 
-    logic [31:0] alu_data_b;
-    logic [2:0] alu_op_control;
-    logic [31:0] alu_result;
+    logic ifid_valid;
+    logic [31:0] ifid_pc;
+    logic [31:0] ifid_instr;
+
+    localparam logic [2:0] ALU_ADD = 3'b000;
+
+    logic id_is_addi;
+    logic [4:0] id_rs1;
+    logic [31:0] id_rs1_value;
+    logic [31:0] id_immediate;
+
+    logic idex_valid;
+    logic [31:0] idex_pc;
+    logic [4:0] idex_rs1;
+    logic [31:0] idex_rs1_value;
+    logic [4:0] idex_rd;
+    logic [31:0] idex_immediate;
+    logic [2:0] idex_alu_op;
+    logic idex_use_imm;
+    logic idex_reg_write;
+
+    logic [31:0] ex_result;
+
+    logic exmem_valid;
+    logic [31:0] exmem_result;
+    logic [4:0] exmem_rd;
+    logic exmem_reg_write;
+
+    assign next_pc = instr_addr + 32'd4;
 
     program_counter pc_state (
         .clk(clk),
@@ -44,80 +66,71 @@ module riscv_cpu(
         .pc(instr_addr)
     );
 
-    alu pc_incrementer (
-        .data_a(instr_addr),
-        .data_b(32'd4),
-        .op_control(3'b000),
-        .data_out(next_pc)
-    );
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            ifid_valid <= 1'b0;
+        end else begin
+            ifid_pc <= instr_addr;
+            ifid_instr <= instr_rdata;
+            ifid_valid <= 1'b1;
+        end
+    end
+
+    assign id_is_addi = (ifid_instr[6:0] == 7'b0010011) && (ifid_instr[14:12] == 3'b000);
+    assign id_rs1 = ifid_instr[19:15];
 
     immediate_generator imm_gen (
-        .instruction(instr_rdata),
-        .immediate(immediate)
+        .instruction(ifid_instr),
+        .immediate(id_immediate)
     );
 
     register_file rf (
         .clk(clk),
-        .write_enable(write_enable),
-        .write_address(instr_rdata[11:7]),
-        .write_data(alu_result),
-        .read_address1(instr_rdata[19:15]),
-        .read_address2(instr_rdata[24:20]),
-        .read_data1(rs1_value),
-        .read_data2(rs2_value)
+        .write_enable(1'b0),
+        .write_address(5'd0),
+        .write_data(32'd0),
+        .read_address1(id_rs1),
+        .read_address2(5'd0),
+        .read_data1(id_rs1_value),
+        .read_data2()
     );
 
-    alu alu_module (
-        .data_a(rs1_value),
-        .data_b(alu_data_b),
-        .op_control(alu_op_control),
-        .data_out(alu_result)
-    );
-
-    always_comb begin
-        alu_op_control = 3'b111;
-        alu_data_b = rs2_value;
-        write_enable = 0;
-        if(instr_rdata[6:0] == 7'b0110011) begin // opcode
-            case (instr_rdata[31:25]) // funct7
-                7'b0000000: begin
-                    case (instr_rdata[14:12]) // funct3
-                        3'b000: begin
-                            alu_op_control = 3'b000;
-                            write_enable = rst_n;
-                        end 
-                        3'b100: begin
-                            alu_op_control = 3'b100;
-                            write_enable = rst_n;
-                        end
-                        3'b110: begin
-                            alu_op_control = 3'b011;
-                            write_enable = rst_n;
-                        end
-                        3'b111: begin
-                            alu_op_control = 3'b010;
-                            write_enable = rst_n;
-                        end
-                        default: ;
-                    endcase
-                end
-                7'b0100000: begin
-                    case (instr_rdata[14:12]) // funct3
-                        3'b000: begin
-                            alu_op_control = 3'b001;
-                            write_enable = rst_n;
-                        end
-                        default: ;
-                    endcase
-                end
-                default: ;
-            endcase
-        end else if((instr_rdata[6:0] == 7'b0010011) && (instr_rdata[14:12] == 3'b000)) begin // ADDI
-            alu_data_b = immediate;
-            alu_op_control = 3'b000;
-            write_enable = rst_n;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            idex_valid <= 1'b0;
+        end else begin
+            idex_valid <= ifid_valid && id_is_addi;
+            if (ifid_valid && id_is_addi) begin
+                idex_pc <= ifid_pc;
+                idex_rs1 <= id_rs1;
+                idex_rs1_value <= id_rs1_value;
+                idex_rd <= ifid_instr[11:7];
+                idex_immediate <= id_immediate;
+                idex_alu_op <= ALU_ADD;
+                idex_use_imm <= 1'b1;
+                idex_reg_write <= 1'b1;
+            end
         end
-        
+    end
+
+    alu execute_alu (
+        .data_a(idex_rs1_value),
+        .data_b(idex_immediate),
+        .op_control(idex_alu_op),
+        .data_out(ex_result)
+    );
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            exmem_valid <= 1'b0;
+        end else begin
+            exmem_valid <= idex_valid;
+            if (idex_valid) begin
+                exmem_result <= ex_result;
+                exmem_rd <= idex_rd;
+                exmem_reg_write <= idex_reg_write;
+            end
+        end
     end
 
 endmodule

@@ -30,7 +30,7 @@ Begin with the currently verified instruction subset: ADDI, ADD, SUB, AND, OR, X
 
 Use independent instructions to verify basic stage flow before testing dependencies. Then use dependent instructions to verify forwarding. Once dependent arithmetic passes, the [INT8 plan](14-int8-dot-product.md) calls for a straight-line CPU demo with a scalar multiply and a custom packed dot product. BEQ and data memory remain later milestones. Choose data-memory timing before adding loads and stores.
 
-## Proposed design choices to review
+## Agreed initial design choices
 
 - **Organization:** single-issue, in-order, five stages as listed above.
 - **Instruction source:** retain the external instruction-data interface and use a combinational testbench instruction source initially. This matches the current simulation setup. Synchronous FPGA block memory may require a later interface/timing change.
@@ -38,9 +38,64 @@ Use independent instructions to verify basic stage flow before testing dependenc
 - **Reset:** retain the current synchronous active-low reset on the rising edge, with PC reset to zero. Pipeline valid bits should reset to zero. Decide whether payload registers need reset; they should not affect behavior while their valid bit is zero.
 - **Branching:** when added, start with BEQ, resolve it in EX, and squash younger instructions after a taken decision.
 - **Memory:** leave data-memory latency undecided until the load/store milestone. A combinational simulation model and synchronous FPGA memory have different hazard/timing implications.
-- **Reference CPU:** decide whether to retain the existing core as a separate module or preserve it in version control before the pipeline becomes the primary CPU module.
+- **Reference CPU:** preserve the verified single-cycle implementation in the single_cycle Git branch. The main branch is for the pipeline implementation.
+
+## Agreed initial pipeline-register fields
+
+The first arithmetic-only version uses these conceptual fields. They can be carried in packed structs or as separate signals; that RTL representation is a later implementation choice.
+
+| Pipeline register | Fields needed initially | Reason |
+|---|---|---|
+| IF/ID | valid, PC, instruction | ID needs the instruction to decode and PC for later control-flow support. |
+| ID/EX | valid, PC, rs1 index, rs2 index, rd index, rs1 value, rs2 value, immediate, ALU control, immediate-select, register-write control | EX needs operand values and operation; source indices support forwarding; destination and write control travel toward WB. |
+| EX/MEM | valid, ALU result, rd index, register-write control | MEM passes the arithmetic result toward WB; these fields also identify a result that may be forwarded. |
+| MEM/WB | valid, result, rd index, register-write control | WB commits the result to the architectural register file. |
+
+Memory controls, branch controls, store data, and load results are added in their later milestones rather than carried before they are needed.
+
+## What a bubble means
+
+A bubble is an empty instruction slot moving through one or more pipeline stages. It is not a real instruction. For example, just after reset the stage registers contain bubbles while the first fetched instruction begins to advance. Later, hazard handling can insert a bubble to delay a dependent instruction, and a taken branch can turn younger, incorrectly fetched entries into bubbles.
+
+In this design, valid=0 marks a bubble. The payload bits in that stage register may be stale or unknown; every architectural side effect must be blocked while valid=0. In particular, a bubble cannot write a register or memory. A NOP such as ADDI x0,x0,0 is different: it is a real, valid instruction that flows through the stages, although the register-file rule makes its x0 write have no effect.
 
 ## First review checkpoint
 
-Before changing RTL, agree on the proposed choices and define the pipeline-register fields and reset/valid behavior. Then record the exact interfaces in this note. The learner writes the RTL; each stage group is reviewed before moving to the next.
+The learner accepted the five-stage organization, initial instruction subset, combinational instruction source, valid-bit bubbles, reset behavior, and the pipeline-register fields above. The first RTL step is limited to the fetch front end and IF/ID register.
+
+## First RTL step: fetch front end and IF/ID
+
+Keep the existing CPU boundary for this step: clock, synchronous active-low reset, instruction data supplied by the testbench, and instruction address driven by the CPU's PC. Treat instruction data as the combinational response for the current address.
+
+The PC is the fetch address. On a rising edge while reset is asserted, set the PC to zero and clear IF/ID valid. The IF/ID payload (PC and instruction) does not need reset because valid=0 marks it as a bubble. On a rising edge while reset is deasserted, capture the current PC and instruction data into IF/ID, set IF/ID valid, and advance the PC by four. Thus, after the first active edge following reset, the PC should be 4 while IF/ID contains the instruction fetched from address 0 and records PC=0.
+
+No decode, register-file access, ALU operation, or writeback is part of this first RTL step. The focused checks are: reset produces PC=0 and IF/ID valid=0; the first post-reset edge captures the address-zero instruction and PC=0 into a valid IF/ID entry while advancing the fetch PC to 4; the following edge captures the instruction for address 4.
+
+After this front-end behavior is implemented and reviewed, add ID and its stage register as the next grouped piece. The learner writes the RTL; each stage group is reviewed before moving to the next.
+
+### Fetch test plan
+
+Use `riscv_cpu_tb` on `main` to test the existing fetch RTL. The original single-cycle arithmetic test remains on `single_cycle`. Keep the combinational instruction fixture and check three consecutive fetch addresses, 0, 4, and 8. After each rising edge, IF/ID should be valid and contain the instruction and PC from before that edge. The fetch address should already point four bytes farther ahead. Assert reset again after fetching to check that the PC returns to zero, IF/ID becomes invalid, and the next active edge fetches address zero again. Check the payload only while valid. Drive reset on falling edges after initialization and sample after clocked updates settle.
+
+XSim 2025.2 passed [the CPU fetch test](../project/project.srcs/sim_1/new/riscv_cpu_tb.sv) and the standalone `program_counter_tb`. After the first active edge, the fetch address is `4` while IF/ID carries `PC=0` and instruction `0x00C00093`. Both registers update on the same edge and use values from before that edge. The testbench samples one simulated nanosecond later to observe both updates. It also confirmed that a second reset clears IF/ID validity and restarts fetch at zero. This completes the fetch check and provides a regression before adding decode.
+
+### Decode step — ADDI through ID/EX
+
+Start with `ADDI`. Decode it from the IF/ID instruction using opcode `7'b0010011` and `funct3=3'b000`. The source register index `rs1` is in bits `[19:15]`, the destination index `rd` is in `[11:7]`, and the I-type immediate in `[31:20]` is sign-extended by the existing immediate generator. The existing register file supplies the `rs1` value with a combinational read. `ADDI` uses one register operand, so the second register-file port is tied to `x0` for this step. Add the `rs2` fields when R-type decode needs them.
+
+On each rising edge, mark ID/EX valid only if the previous IF/ID entry is valid and decodes as `ADDI`. On a valid transfer, capture the PC, source index and value, destination index, immediate, ALU add control, immediate selection, and register-write intent. Reset clears validity and invalid payloads are ignored. Treat the other instructions as bubbles at this checkpoint. The register file's write port is disabled until the writeback stage exists.
+
+After the first active edge, IF/ID has `addi x1, x0, 12` and ID/EX is a bubble. After the second edge, ID/EX holds `PC=0`, `rs1=x0`, `rs1_value=0`, `rd=x1`, and `immediate=12` while IF/ID holds the instruction from address 4. Check the second `ADDI` as well and confirm that the R-type `ADD` at address 8 creates a bubble in this version.
+
+XSim 2025.2 passed the CPU fetch and ADDI decode checks, as well as the standalone immediate generator and register file tests. The CPU test observed `rd=x1` and immediate `12`, then `rd=x2` and immediate `10` on consecutive edges. It also confirmed that a bubble cannot become a valid ID/EX entry on the first active edge after reset. The next step will send the decoded operand and immediate through the ALU and capture the result in EX/MEM.
+
+### Execute step — ADDI through EX/MEM
+
+Connect the existing combinational ALU to the operands and operation stored in ID/EX. The current decoder supplies only `ADDI`, so the ALU receives the immediate directly as operand B. `idex_use_imm` is already available for the operand selection when a second register operand is added. During EX, the ALU computes the result from one instruction while ID can decode the next instruction.
+
+On a rising edge, copy `idex_valid` into `exmem_valid`. When it is high, capture the ALU result, destination register, and register-write intent together. Clearing validity on reset and propagating bubbles makes those fields meaningful only on valid cycles. The register-file write port is still disabled at this checkpoint.
+
+Check that EX/MEM starts with bubbles, then holds result `12` with `rd=x1` and result `10` with `rd=x2` on consecutive edges. The second decode can already be visible in ID/EX while the first result appears in EX/MEM. The unsupported R-type instruction at address 8 should produce a bubble one edge after it produced a bubble in ID/EX.
+
+XSim 2025.2 passed the CPU fetch, decode, and execute checks and the standalone ALU test. The CPU test observed the two result and destination pairs on consecutive edges, then the propagated bubble. Fetch through EX/MEM now forms a tested checkpoint. The next step will pass the result through MEM/WB and gate the register file's write port using the valid and write controls from that stage.
 
