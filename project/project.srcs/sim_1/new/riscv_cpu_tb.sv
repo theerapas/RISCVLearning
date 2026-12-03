@@ -25,6 +25,7 @@ module riscv_cpu_tb();
     logic rst_n;
     logic [31:0] instr_rdata;
     logic [31:0] instr_addr;
+    logic forwarding_program = 1'b0;
 
     riscv_cpu dut (
         .clk(clk),
@@ -36,18 +37,33 @@ module riscv_cpu_tb();
     always #5 clk = ~clk;
 
     always_comb begin
-        case (instr_addr)
-            32'd0:  instr_rdata = 32'h00C00093; // addi x1, x0, 12
-            32'd4:  instr_rdata = 32'h00A00113; // addi x2, x0, 10
-            32'd8:  instr_rdata = 32'h002081B3; // add x3, x1, x2
-            32'd12: instr_rdata = 32'h40208233; // sub x4, x1, x2
-            32'd16: instr_rdata = 32'h0020F2B3; // and x5, x1, x2
-            32'd20: instr_rdata = 32'h0020E333; // or x6, x1, x2
-            32'd24: instr_rdata = 32'h0020C3B3; // xor x7, x1, x2
-            32'd28: instr_rdata = 32'h00700013; // addi x0, x0, 7
-            32'd32: instr_rdata = 32'h06300093; // addi x1, x0, 99
-            default: instr_rdata = 32'h00000013; // nop
-        endcase
+        if (forwarding_program) begin
+            case (instr_addr)
+                32'd0:  instr_rdata = 32'h00500193; // addi x3, x0, 5
+                32'd4:  instr_rdata = 32'h00718193; // addi x3, x3, 7
+                32'd8:  instr_rdata = 32'h00118213; // addi x4, x3, 1
+                32'd16: instr_rdata = 32'h00220293; // addi x5, x4, 2
+                32'd20: instr_rdata = 32'h00900313; // addi x6, x0, 9
+                32'd32: instr_rdata = 32'h00330393; // addi x7, x6, 3
+                32'd36: instr_rdata = 32'h00700013; // addi x0, x0, 7
+                32'd40: instr_rdata = 32'h00100413; // addi x8, x0, 1
+                32'd44: instr_rdata = 32'h00200493; // addi x9, x0, 2
+                default: instr_rdata = 32'h00000013; // nop
+            endcase
+        end else begin
+            case (instr_addr)
+                32'd0:  instr_rdata = 32'h00C00093; // addi x1, x0, 12
+                32'd4:  instr_rdata = 32'h00A00113; // addi x2, x0, 10
+                32'd8:  instr_rdata = 32'h002081B3; // add x3, x1, x2
+                32'd12: instr_rdata = 32'h40208233; // sub x4, x1, x2
+                32'd16: instr_rdata = 32'h0020F2B3; // and x5, x1, x2
+                32'd20: instr_rdata = 32'h0020E333; // or x6, x1, x2
+                32'd24: instr_rdata = 32'h0020C3B3; // xor x7, x1, x2
+                32'd28: instr_rdata = 32'h00700013; // addi x0, x0, 7
+                32'd32: instr_rdata = 32'h06300093; // addi x1, x0, 99
+                default: instr_rdata = 32'h00000013; // nop
+            endcase
+        end
     end
 
     task automatic check_fetch(
@@ -118,6 +134,15 @@ module riscv_cpu_tb();
             $fatal(1, "ADDI at PC %0d must select add, use the immediate, and request writeback", expected_pc);
     endtask
 
+    task automatic check_register(
+        input logic [4:0] register_index,
+        input logic [31:0] expected_value
+    );
+        if (dut.rf.registers[register_index] !== expected_value)
+            $fatal(1, "Forwarding program got x%0d = %h, expected %h",
+                   register_index, dut.rf.registers[register_index], expected_value);
+    endtask
+
     initial begin
         rst_n = 1'b0;
         check_reset();
@@ -163,17 +188,29 @@ module riscv_cpu_tb();
 
         @(negedge clk);
         rst_n = 1'b0;
+        forwarding_program = 1'b1;
         check_reset();
         if (dut.rf.registers[1] !== 32'd12 || dut.rf.registers[2] !== 32'd10)
             $fatal(1, "Reset must cancel the pending x1 write and preserve committed values");
         @(negedge clk);
         rst_n = 1'b1;
-        check_fetch(32'd0, 32'h00C00093);
+        check_fetch(32'd0, 32'h00500193);
 
         if ({dut.idex_valid, dut.exmem_valid, dut.memwb_valid} !== 3'b000)
             $fatal(1, "The later stages must still be empty on the first fetch after restarting");
 
         $display("CPU ADDI pipeline and writeback checks passed");
+
+        // PC 44 is fetched on edge 12 and writes back on edge 16.
+        repeat (15) @(posedge clk);
+        #1;
+        check_register(5'd3, 32'd12);
+        check_register(5'd4, 32'd13);
+        check_register(5'd5, 32'd15);
+        check_register(5'd7, 32'd12);
+        check_register(5'd8, 32'd1);
+        check_register(5'd9, 32'd2);
+        $display("CPU ADDI forwarding checks passed");
         $finish;
     end
 endmodule

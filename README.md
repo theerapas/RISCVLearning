@@ -6,7 +6,7 @@ The first benchmark compares a one-lane datapath that reuses a multiplier with a
 
 ## Project status
 
-The `single_cycle` branch contains the arithmetic reference CPU. The five-stage pipeline on `main` runs independent `ADDI` instructions from fetch through writeback in XSim. Both clocked dot-product variants pass the full-layer XSim benchmark and meet timing at 50 MHz in the FPGA timing fixture. Data forwarding and the custom CPU instruction are upcoming milestones.
+The `single_cycle` branch contains the arithmetic reference CPU. The five-stage pipeline on `main` runs independent and dependent `ADDI` instructions from fetch through writeback in XSim. Both clocked dot-product variants pass the full-layer XSim benchmark and meet timing at 50 MHz in the FPGA timing fixture. Two-source R-type arithmetic and the custom CPU instruction are upcoming milestones.
 
 ## Benchmark results
 

@@ -107,3 +107,13 @@ If an instruction is first fetched at edge 1, it reaches ID/EX at edge 2, EX/MEM
 
 XSim 2025.2 passed the CPU writeback test and the standalone register-file test. The CPU test observed `x1=12` and `x2=10` on separate edges, no write enable from the following bubble, and a zero read after the attempted `x0` write. Reset canceled the pending `x1=99` write. This is a checkpoint for independent `ADDI` instructions. Dependent instructions need forwarding or another hazard-handling mechanism when a consumer reads before its producer writes back.
 
+### Forwarding step — ADDI source dependencies
+
+`ADDI` uses one register source. In EX, compare the consumer's `idex_rs1` to the destination of each older instruction. Forward from EX/MEM first, because it holds the more recent instruction, then from MEM/WB. Use the value captured in ID/EX when neither destination matches. A producer must be valid, have register-write intent, and target a register other than `x0`.
+
+Handle the case where WB writes on the same edge that ID captures an operand. The register-file write updates after the edge, so the value already read by ID may be stale. When the current MEM/WB write matches the decoded `rs1`, send that value directly into ID/EX at the edge. The EX comparison still gives priority to any newer producer.
+
+First run the dependency fixture against the existing RTL and expect a failure. Then rerun it with forwarding. Check a back-to-back update of `x3` from `5` to `12`, a consumer that sees both versions of `x3` and must use `12`, a dependency across one intervening instruction, and a dependency across two intervening instructions where WB and ID use the same edge. After an attempted `x0` write, confirm that consumers one and two instructions later still use zero. Keep the independent-instruction and reset checks in the same regression.
+
+Before forwarding, XSim reported unknown bits for `x3` because the second instruction read `x3` before its first writeback. After forwarding, the independent and dependent programs both passed. The dependency program committed `x3=12`, `x4=13`, `x5=15`, `x7=12`, `x8=1`, and `x9=2`. This verifies forwarding for one register operand. The next R-type step will add `rs2` and apply forwarding independently to both source operands before integrating `MUL` or the packed instruction.
+

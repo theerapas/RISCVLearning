@@ -37,6 +37,7 @@ module riscv_cpu(
 
     logic id_is_addi;
     logic [4:0] id_rs1;
+    logic [31:0] rf_rs1_value;
     logic [31:0] id_rs1_value;
     logic [31:0] id_immediate;
 
@@ -50,6 +51,7 @@ module riscv_cpu(
     logic idex_use_imm;
     logic idex_reg_write;
 
+    logic [31:0] ex_rs1_value;
     logic [31:0] ex_result;
 
     logic exmem_valid;
@@ -97,9 +99,13 @@ module riscv_cpu(
         .write_data(memwb_result),
         .read_address1(id_rs1),
         .read_address2(5'd0),
-        .read_data1(id_rs1_value),
+        .read_data1(rf_rs1_value),
         .read_data2()
     );
+
+    // ID captures its operand on the same edge that WB updates the register file.
+    assign id_rs1_value = (wb_write_enable && memwb_rd != 5'd0 && memwb_rd == id_rs1)
+                          ? memwb_result : rf_rs1_value;
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
@@ -119,8 +125,17 @@ module riscv_cpu(
         end
     end
 
+    always_comb begin
+        ex_rs1_value = idex_rs1_value;
+        // EX/MEM holds the newest older instruction when both destinations match.
+        if (exmem_valid && exmem_reg_write && exmem_rd != 5'd0 && exmem_rd == idex_rs1)
+            ex_rs1_value = exmem_result;
+        else if (wb_write_enable && memwb_rd != 5'd0 && memwb_rd == idex_rs1)
+            ex_rs1_value = memwb_result;
+    end
+
     alu execute_alu (
-        .data_a(idex_rs1_value),
+        .data_a(ex_rs1_value),
         .data_b(idex_immediate),
         .op_control(idex_alu_op),
         .data_out(ex_result)
