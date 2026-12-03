@@ -6,7 +6,18 @@ The first benchmark compares a one-lane datapath that reuses a multiplier with a
 
 ## Project status
 
-The `single_cycle` branch contains the arithmetic reference CPU. The five-stage pipeline on `main` is at instruction fetch and the IF/ID register. Both clocked dot-product variants pass their standalone XSim checks. The full-layer benchmark and CPU instruction are planned milestones.
+The `single_cycle` branch contains the arithmetic reference CPU. The five-stage pipeline on `main` is at instruction fetch and the IF/ID register. Both clocked dot-product variants pass the full-layer XSim benchmark. FPGA implementation and the CPU instruction are upcoming milestones.
+
+## Benchmark results
+
+Both variants produced `[-128, -166, -272, -174]` from the same packed inputs in XSim 2025.2.
+
+| Datapath | Cycles per request through response | Cycles across 16 requests |
+| --- | ---: | ---: |
+| One multiplier reused across four lanes | 5 | 95 |
+| Four parallel multipliers | 1 | 31 |
+
+Elapsed cycles run from the first request handshake to the last response handshake with an always-ready sink. The testbench supplies the packed words and accumulates the partial results into layer outputs. The [benchmark study note](study/14-int8-dot-product.md#session-4--benchmark-the-full-dense-layer) contains the fixture and XSim commands.
 
 ## Two-week target
 

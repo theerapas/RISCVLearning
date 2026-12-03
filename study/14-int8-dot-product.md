@@ -70,6 +70,26 @@ If the request is accepted on edge N, the four work edges are N+1 through N+4. A
 
 The [serial testbench](../project/project.srcs/sim_1/new/int8_dot4_serial_tb.sv) passed in XSim 2025.2. It saw `-19` after four work edges despite changing the live inputs during the calculation, and `65536` from the following request. The always-ready case took five cycles from request acceptance to response transfer. The next step is to drive the same full layer through both designs and measure elapsed cycles using the same rules.
 
+### Session 4 — benchmark the full dense layer
+
+Drive both variants with one testbench task. For column `c` and row `r`, define the signed input as `2*c - 13` and the weight as `((r + 2)*(c + 3)) % 17 - 8`. These deterministic fixtures exercise mixed signs and let the benchmark be rerun without external data. Pack each row into four transactions. Compute expected partial sums and row totals from the original arrays and check both variants against them.
+
+Keep the sink ready and offer the next request at the falling edge after the previous response transfers. Count cycles by subtracting the edge index at the first request handshake from the edge index at the last response handshake. Also check the latency of each transaction. With the current interfaces, the predicted totals are `15 × 2 + 1 = 31` cycles for four lanes and `15 × 6 + 5 = 95` cycles for one lane. The difference comes from the four work edges per serial request. The measurement covers the hardware request/response window. Packing, row accumulation, and data movement are handled outside the measured hardware datapath.
+
+The [benchmark testbench](../project/project.srcs/sim_1/new/int8_layer_benchmark_tb.sv) passed in XSim 2025.2. Both variants produced `[-128, -166, -272, -174]`. All 16 partial results per variant matched the reference, and the measured counts matched the predicted 31 and 95 cycles. That is 64 fewer cycles, or about 67% fewer elapsed cycles for the four-lane variant. A hardware runtime comparison also needs post-route clock timing for the two builds.
+
+To repeat the simulation, run these PowerShell commands from the repository root with the Vivado `bin` directory on `PATH`.
+
+```powershell
+$rtl = 'project/project.srcs/sources_1/new'
+$tb = 'project/project.srcs/sim_1/new'
+xvlog -sv "$rtl/int8_lane_product.sv" "$rtl/int8_dot4.sv" "$rtl/int8_dot4_clocked.sv" "$rtl/int8_dot4_serial.sv" "$tb/int8_layer_benchmark_tb.sv"
+xelab int8_layer_benchmark_tb -s int8_layer_benchmark_tb
+xsim int8_layer_benchmark_tb -runall
+```
+
+The final simulation line from the testbench should read `INT8 dense-layer benchmark passed`.
+
 ## Proposed standalone design
 
 Use the same clocked interface for both versions. A request handshake accepts two packed 32-bit operands. A response handshake returns one signed 32-bit partial sum. Use one outstanding request at a time for the initial comparison. Specify reset, when the request is accepted, and how the response is held until consumed in the step note before implementing the wrapper.
