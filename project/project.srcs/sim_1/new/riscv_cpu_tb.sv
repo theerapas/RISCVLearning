@@ -48,6 +48,10 @@ module riscv_cpu_tb();
                 32'd36: instr_rdata = 32'h00700013; // addi x0, x0, 7
                 32'd40: instr_rdata = 32'h00100413; // addi x8, x0, 1
                 32'd44: instr_rdata = 32'h00200493; // addi x9, x0, 2
+                32'd56: instr_rdata = 32'h00900533; // add x10, x0, x9
+                32'd60: instr_rdata = 32'h00400593; // addi x11, x0, 4
+                32'd64: instr_rdata = 32'h00900593; // addi x11, x0, 9
+                32'd68: instr_rdata = 32'h00B58633; // add x12, x11, x11
                 default: instr_rdata = 32'h00000013; // nop
             endcase
         end else begin
@@ -139,7 +143,7 @@ module riscv_cpu_tb();
         input logic [31:0] expected_value
     );
         if (dut.rf.registers[register_index] !== expected_value)
-            $fatal(1, "Forwarding program got x%0d = %h, expected %h",
+            $fatal(1, "CPU got x%0d = %h, expected %h",
                    register_index, dut.rf.registers[register_index], expected_value);
     endtask
 
@@ -159,25 +163,34 @@ module riscv_cpu_tb();
         check_addi_decode(32'd4, 5'd2, 32'd10);
         check_execute(5'd1, 32'd12);
         check_fetch(32'd12, 32'h40208233);
-        if (dut.idex_valid !== 1'b0)
-            $fatal(1, "R-type ADD at PC 8 must be a bubble in the ADDI-only decoder");
+        if (dut.idex_valid !== 1'b1 || dut.idex_pc !== 32'd8 || dut.idex_use_imm !== 1'b0
+            || {dut.idex_rs1, dut.idex_rs2, dut.idex_rd} !== {5'd1, 5'd2, 5'd3})
+            $fatal(1, "ADD at PC 8 must decode x1 and x2 as sources and x3 as the destination");
+        if (dut.ex_rs1_value !== 32'd12 || dut.ex_operand_b !== 32'd10)
+            $fatal(1, "ADD must forward x1 from MEM/WB and x2 from EX/MEM");
         check_execute(5'd2, 32'd10);
         check_pending_write(5'd1, 32'd12);
         if (dut.rf.registers[1] === 32'd12)
             $fatal(1, "x1 must wait for the writeback edge after entering MEM/WB");
         check_fetch(32'd16, 32'h0020F2B3);
-        if (dut.exmem_valid !== 1'b0)
-            $fatal(1, "The unsupported R-type ADD must propagate as a bubble into EX/MEM");
+        if (dut.idex_valid !== 1'b0)
+            $fatal(1, "Unsupported SUB at PC 12 must become a bubble in ID/EX");
+        check_execute(5'd3, 32'd22);
         check_pending_write(5'd2, 32'd10);
         if (dut.rf.registers[1] !== 32'd12 || dut.rf.registers[2] === 32'd10)
             $fatal(1, "The first writeback edge must commit x1 before x2");
         check_fetch(32'd20, 32'h0020E333);
+        if (dut.exmem_valid !== 1'b0)
+            $fatal(1, "The SUB bubble must propagate into EX/MEM");
         if (dut.rf.registers[2] !== 32'd10)
             $fatal(1, "The next writeback edge must commit x2 = 10");
+        check_pending_write(5'd3, 32'd22);
+        check_fetch(32'd24, 32'h0020C3B3);
+        check_register(5'd3, 32'd22);
         if (dut.memwb_valid !== 1'b0 || dut.wb_write_enable !== 1'b0)
             $fatal(1, "A bubble in MEM/WB must disable the register-file write port");
 
-        repeat (5) @(posedge clk);
+        repeat (4) @(posedge clk);
         #1;
         check_pending_write(5'd0, 32'd7);
         @(posedge clk);
@@ -199,10 +212,10 @@ module riscv_cpu_tb();
         if ({dut.idex_valid, dut.exmem_valid, dut.memwb_valid} !== 3'b000)
             $fatal(1, "The later stages must still be empty on the first fetch after restarting");
 
-        $display("CPU ADDI pipeline and writeback checks passed");
+        $display("CPU ADDI and ADD pipeline checks passed");
 
-        // PC 44 is fetched on edge 12 and writes back on edge 16.
-        repeat (15) @(posedge clk);
+        // PC 68 is fetched on edge 18 and writes back on edge 22.
+        repeat (21) @(posedge clk);
         #1;
         check_register(5'd3, 32'd12);
         check_register(5'd4, 32'd13);
@@ -210,7 +223,9 @@ module riscv_cpu_tb();
         check_register(5'd7, 32'd12);
         check_register(5'd8, 32'd1);
         check_register(5'd9, 32'd2);
-        $display("CPU ADDI forwarding checks passed");
+        check_register(5'd10, 32'd2);
+        check_register(5'd12, 32'd18);
+        $display("CPU two-source forwarding checks passed");
         $finish;
     end
 endmodule

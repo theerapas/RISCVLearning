@@ -36,15 +36,22 @@ module riscv_cpu(
     localparam logic [2:0] ALU_ADD = 3'b000;
 
     logic id_is_addi;
+    logic id_is_add;
+    logic id_valid;
     logic [4:0] id_rs1;
+    logic [4:0] id_rs2;
     logic [31:0] rf_rs1_value;
+    logic [31:0] rf_rs2_value;
     logic [31:0] id_rs1_value;
+    logic [31:0] id_rs2_value;
     logic [31:0] id_immediate;
 
     logic idex_valid;
     logic [31:0] idex_pc;
     logic [4:0] idex_rs1;
+    logic [4:0] idex_rs2;
     logic [31:0] idex_rs1_value;
+    logic [31:0] idex_rs2_value;
     logic [4:0] idex_rd;
     logic [31:0] idex_immediate;
     logic [2:0] idex_alu_op;
@@ -52,18 +59,22 @@ module riscv_cpu(
     logic idex_reg_write;
 
     logic [31:0] ex_rs1_value;
+    logic [31:0] ex_rs2_value;
+    logic [31:0] ex_operand_b;
     logic [31:0] ex_result;
 
     logic exmem_valid;
     logic [31:0] exmem_result;
     logic [4:0] exmem_rd;
     logic exmem_reg_write;
+    logic exmem_can_forward;
 
     logic memwb_valid;
     logic [31:0] memwb_result;
     logic [4:0] memwb_rd;
     logic memwb_reg_write;
     logic wb_write_enable;
+    logic memwb_can_forward;
 
     assign next_pc = instr_addr + 32'd4;
 
@@ -85,7 +96,11 @@ module riscv_cpu(
     end
 
     assign id_is_addi = (ifid_instr[6:0] == 7'b0010011) && (ifid_instr[14:12] == 3'b000);
+    assign id_is_add = (ifid_instr[6:0] == 7'b0110011) && (ifid_instr[14:12] == 3'b000)
+                       && (ifid_instr[31:25] == 7'b0000000);
+    assign id_valid = ifid_valid && (id_is_addi || id_is_add);
     assign id_rs1 = ifid_instr[19:15];
+    assign id_rs2 = id_is_add ? ifid_instr[24:20] : 5'd0;
 
     immediate_generator imm_gen (
         .instruction(ifid_instr),
@@ -98,45 +113,58 @@ module riscv_cpu(
         .write_address(memwb_rd),
         .write_data(memwb_result),
         .read_address1(id_rs1),
-        .read_address2(5'd0),
+        .read_address2(id_rs2),
         .read_data1(rf_rs1_value),
-        .read_data2()
+        .read_data2(rf_rs2_value)
     );
 
     // ID captures its operand on the same edge that WB updates the register file.
-    assign id_rs1_value = (wb_write_enable && memwb_rd != 5'd0 && memwb_rd == id_rs1)
-                          ? memwb_result : rf_rs1_value;
+    assign id_rs1_value = (memwb_can_forward && memwb_rd == id_rs1) ? memwb_result : rf_rs1_value;
+    assign id_rs2_value = (memwb_can_forward && memwb_rd == id_rs2) ? memwb_result : rf_rs2_value;
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             idex_valid <= 1'b0;
         end else begin
-            idex_valid <= ifid_valid && id_is_addi;
-            if (ifid_valid && id_is_addi) begin
+            idex_valid <= id_valid;
+            if (id_valid) begin
                 idex_pc <= ifid_pc;
                 idex_rs1 <= id_rs1;
+                idex_rs2 <= id_rs2;
                 idex_rs1_value <= id_rs1_value;
+                idex_rs2_value <= id_rs2_value;
                 idex_rd <= ifid_instr[11:7];
                 idex_immediate <= id_immediate;
                 idex_alu_op <= ALU_ADD;
-                idex_use_imm <= 1'b1;
+                idex_use_imm <= id_is_addi;
                 idex_reg_write <= 1'b1;
             end
         end
     end
 
+    assign exmem_can_forward = exmem_valid && exmem_reg_write && exmem_rd != 5'd0;
+    assign memwb_can_forward = wb_write_enable && memwb_rd != 5'd0;
+
     always_comb begin
         ex_rs1_value = idex_rs1_value;
+        ex_rs2_value = idex_rs2_value;
         // EX/MEM holds the newest older instruction when both destinations match.
-        if (exmem_valid && exmem_reg_write && exmem_rd != 5'd0 && exmem_rd == idex_rs1)
+        if (exmem_can_forward && exmem_rd == idex_rs1)
             ex_rs1_value = exmem_result;
-        else if (wb_write_enable && memwb_rd != 5'd0 && memwb_rd == idex_rs1)
+        else if (memwb_can_forward && memwb_rd == idex_rs1)
             ex_rs1_value = memwb_result;
+
+        if (exmem_can_forward && exmem_rd == idex_rs2)
+            ex_rs2_value = exmem_result;
+        else if (memwb_can_forward && memwb_rd == idex_rs2)
+            ex_rs2_value = memwb_result;
     end
+
+    assign ex_operand_b = idex_use_imm ? idex_immediate : ex_rs2_value;
 
     alu execute_alu (
         .data_a(ex_rs1_value),
-        .data_b(idex_immediate),
+        .data_b(ex_operand_b),
         .op_control(idex_alu_op),
         .data_out(ex_result)
     );

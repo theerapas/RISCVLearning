@@ -117,3 +117,11 @@ First run the dependency fixture against the existing RTL and expect a failure. 
 
 Before forwarding, XSim reported unknown bits for `x3` because the second instruction read `x3` before its first writeback. After forwarding, the independent and dependent programs both passed. The dependency program committed `x3=12`, `x4=13`, `x5=15`, `x7=12`, `x8=1`, and `x9=2`. This verifies forwarding for one register operand. The next R-type step will add `rs2` and apply forwarding independently to both source operands before integrating `MUL` or the packed instruction.
 
+### Two-source arithmetic step — R-type ADD
+
+Decode `ADD` with opcode `7'b0110011`, `funct3=3'b000`, and `funct7=7'b0000000`. Use bits `[24:20]` for `rs2`, connect the second register-file read port, and carry `rs2` and its value through ID/EX alongside `rs1`. For `ADDI`, keep the second read address at `x0` and use the immediate for ALU operand B. For `ADD`, select the forwarded `rs2` value for operand B. Both instructions use the existing ALU add control and write back through the same stages.
+
+Forward `rs1` and `rs2` independently with the existing priority. For each source, EX/MEM wins over MEM/WB when both destinations match. Apply the WB-to-ID bypass to either operand on a matching write edge. Verify that `add x3, x1, x2` gets `12` for `rs1` from MEM/WB and `10` for `rs2` from EX/MEM. Add a second-source WB-to-ID check and a check that both operands take the newest value when they read the same register. Use the following `SUB` instruction to verify that the unsupported encoding still advances as a bubble.
+
+XSim 2025.2 passed the ADDI and ADD pipeline checks and both-source forwarding checks. The mixed-source ADD wrote `x3=22`. A consumer whose `rs2` was written at the same edge that ID captured the operand wrote `x10=2`. Two consecutive writes to `x11` were followed by `add x12, x11, x11`, which used `9` on both inputs and wrote `x12=18`. The next step can reuse this two-register path for scalar `MUL`.
+
