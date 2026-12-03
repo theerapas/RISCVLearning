@@ -6,7 +6,7 @@ The first benchmark compares a one-lane datapath that reuses a multiplier with a
 
 ## Project status
 
-The `single_cycle` branch contains the arithmetic reference CPU. The five-stage pipeline on `main` is at instruction fetch and the IF/ID register. Both clocked dot-product variants pass the full-layer XSim benchmark. FPGA implementation and the CPU instruction are upcoming milestones.
+The `single_cycle` branch contains the arithmetic reference CPU. The five-stage pipeline on `main` is at instruction fetch and the IF/ID register. Both clocked dot-product variants pass the full-layer XSim benchmark and meet timing at 50 MHz in the FPGA timing fixture. The custom CPU instruction is an upcoming milestone.
 
 ## Benchmark results
 
@@ -18,6 +18,15 @@ Both variants produced `[-128, -166, -272, -174]` from the same packed inputs in
 | Four parallel multipliers | 1 | 31 |
 
 Elapsed cycles run from the first request handshake to the last response handshake with an always-ready sink. The testbench supplies the packed words and accumulates the partial results into layer outputs. The [benchmark study note](study/14-int8-dot-product.md#session-4--benchmark-the-full-dense-layer) contains the fixture and XSim commands.
+
+Both designs met the 20 ns target in Vivado 2025.2 after routing for `xc7k70tfbv676-1`. Resource counts include the common timing fixture. Kernel time is calculated from the measured cycle count at this clock period.
+
+| Datapath | Slice LUTs | Slice registers | DSPs | Kernel time at 50 MHz |
+| --- | ---: | ---: | ---: | ---: |
+| One multiplier reused across four lanes | 120 | 202 | 0 | 1.90 µs |
+| Four parallel multipliers | 280 | 120 | 0 | 0.62 µs |
+
+The [FPGA study note](study/14-int8-dot-product.md#session-5--compare-fpga-implementation) gives the build commands, timing slack, and scope of the comparison.
 
 ## Two-week target
 

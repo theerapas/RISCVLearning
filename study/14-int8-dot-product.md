@@ -90,6 +90,37 @@ xsim int8_layer_benchmark_tb -runall
 
 The final simulation line from the testbench should read `INT8 dense-layer benchmark passed`.
 
+### Session 5 — compare FPGA implementation
+
+Use one timing fixture and synthesize it twice for `xc7k70tfbv676-1`. A parameter selects the serial or four-lane DUT. The same input registers launch the packed operands and control signals in each build. The same output registers capture the response so Vivado keeps the result observable. This fixture exposes registered observation signals for the FPGA experiment. The cycle benchmark continues to drive the original DUT interfaces directly.
+
+Apply a 20 ns clock period to both builds as a first common target. Use the same assumed I/O delays on the fixture ports and record post-route setup and hold slack and utilization. These delays define a comparison context, since there is no specific board interface in the experiment. Record which paths the clock constrains before interpreting the timing report. If both builds meet timing at 20 ns, multiply the XSim cycles by that period to compare kernel times at 50 MHz. [Vivado timing summary](https://docs.amd.com/r/2025.2-English/ug906-vivado-design-analysis/Report-Timing-Summary)
+
+Vivado 2025.2 routed both variants with zero routing errors. Both met setup, hold, and pulse-width timing at the tested 20 ns period. The timing checks reported zero unconstrained internal endpoints and zero missing I/O delays.
+
+| Datapath | Slice LUTs | Slice registers | DSPs | Worst setup slack | Worst hold slack | Kernel time at 50 MHz |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| One lane | 120 | 202 | 0 | +9.060 ns | +0.048 ns | 1.90 µs |
+| Four lanes | 280 | 120 | 0 | +8.953 ns | +0.072 ns | 0.62 µs |
+
+The counts are for the full timing fixture and DUT. The serial design retains the two packed operand words and controls a lane counter across multiple cycles. Vivado mapped the 8-bit multipliers to logic in both builds. At the common tested clock period, the four-lane design takes 64 fewer cycles and uses 160 more LUTs. These times combine the XSim cycle counts with the tested clock period. The worst setup paths in both builds ended at fixture output ports, so their slack characterizes this timing context. A maximum clock-frequency claim would require a tighter target and another implementation run.
+
+To generate the implementation reports from the repository root, put the Vivado `bin` directory on `PATH` and run the following PowerShell commands. Each variant has its own working directory for logs and reports.
+
+```powershell
+$scriptPath = (Resolve-Path 'project/measure_int8.tcl').Path
+foreach ($variant in @('parallel', 'serial')) {
+    $run = New-Item -ItemType Directory -Force -Path "project/int8-implementation.sim/$variant"
+    Push-Location -LiteralPath $run.FullName
+    try {
+        vivado -mode batch -notrace -source $scriptPath -tclargs $variant
+        if ($LASTEXITCODE -ne 0) { throw "Vivado failed for $variant" }
+    } finally {
+        Pop-Location
+    }
+}
+```
+
 ## Proposed standalone design
 
 Use the same clocked interface for both versions. A request handshake accepts two packed 32-bit operands. A response handshake returns one signed 32-bit partial sum. Use one outstanding request at a time for the initial comparison. Specify reset, when the request is accepted, and how the response is held until consumed in the step note before implementing the wrapper.
