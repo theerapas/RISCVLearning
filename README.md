@@ -34,11 +34,13 @@ On the same CPU pipeline, a four-element dot product produces `-19` in both form
 
 ![XSim waveform with seven scalar instruction fetches and result writeback at cycle 10, one packed instruction fetch and result writeback at cycle 4, and dependent writeback at cycle 5](study/figures/cpu-dot4-waveform.png)
 
+The packed CPU program also computes the full 4×16 layer. Its four register results match the standalone reference. [Full-layer CPU check](study/14-int8-dot-product.md#follow-on--verify-the-full-packed-layer-on-the-cpu)
+
 ## Reproduce the demo
 
 - Run the [standalone XSim benchmark](study/14-int8-dot-product.md#session-4--benchmark-the-full-dense-layer) to verify all four row outputs and the 95 versus 31 cycle comparison.
 - Run the [FPGA measurement script](study/14-int8-dot-product.md#session-5--compare-fpga-implementation) to regenerate the post-route timing and utilization reports.
-- Run [the CPU benchmark in Vivado](study/14-int8-dot-product.md#cpu-integration-and-later-work) with `riscv_dot4_tb` as the simulation top. The [demo walkthrough](study/14-int8-dot-product.md#session-10--demo-and-waveform) explains the waveform markers and benchmark tradeoffs.
+- Open [the Vivado project](project/project.xpr) and run Behavioral Simulation with `riscv_dot4_tb` as the simulation top. The project includes the [saved waveform configuration](project/riscv_dot4_tb_behav.wcfg). The [demo walkthrough](study/14-int8-dot-product.md#session-10--demo-and-waveform) explains the waveform markers and benchmark tradeoffs.
 
 ## Tools and repository
 

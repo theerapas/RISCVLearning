@@ -1,11 +1,14 @@
 `timescale 1ns / 1ps
 
-module riscv_dot4_tb;
+module riscv_dot4_tb #(
+    parameter bit RUN_FULL_LAYER = 1'b0
+);
+    localparam int ROM_WORDS = RUN_FULL_LAYER ? 256 : 64;
     logic clk = 1'b0;
     logic rst_n = 1'b0;
     logic [31:0] instr_rdata;
     logic [31:0] instr_addr;
-    logic [31:0] instructions [0:63];
+    logic [31:0] instructions [0:ROM_WORDS-1];
     int instruction_count = 0;
     int scalar_pc;
     int packed_pc;
@@ -26,7 +29,7 @@ module riscv_dot4_tb;
     always_comb begin
         instr_rdata = 32'h00000013; // nop
         if (instr_addr[31:2] < instruction_count)
-            instr_rdata = instructions[instr_addr[7:2]];
+            instr_rdata = instructions[instr_addr[31:2]];
     end
 
     function automatic logic [31:0] addi(
@@ -57,7 +60,7 @@ module riscv_dot4_tb;
         end
     endtask
 
-    initial begin
+    task automatic run_four_element_benchmark;
         // Prepare [6, -3, 0, 1] and [-2, 4, 7, 5] in scalar and packed form.
         append_instruction(addi(5'd1, 5'd0, 12'd6));
         append_instruction(addi(5'd2, 5'd0, -12'sd3));
@@ -111,6 +114,64 @@ module riscv_dot4_tb;
 
         $display("CPU DOT4 benchmark passed: result -19, scalar %0d cycles, packed %0d cycles",
                  scalar_cycles, packed_cycles);
+    endtask
+
+    task automatic run_full_layer;
+        logic [31:0] word;
+        logic [4:0] row_rd;
+        int signed expected_rows [0:3];
+
+        expected_rows[0] = -128;
+        expected_rows[1] = -166;
+        expected_rows[2] = -272;
+        expected_rows[3] = -174;
+
+        append_instruction(addi(5'd17, 5'd0, 12'd256));
+        for (int chunk = 0; chunk < 4; chunk++) begin
+            for (int lane = 0; lane < 4; lane++)
+                word[8 * lane +: 8] = 8'(2 * (4 * chunk + lane) - 13);
+            prepare_packed_word(5'(1 + chunk), word);
+        end
+
+        for (int row = 0; row < 4; row++) begin
+            row_rd = 5'(12 + row);
+            for (int chunk = 0; chunk < 4; chunk++) begin
+                for (int lane = 0; lane < 4; lane++)
+                    word[8 * lane +: 8] = 8'(((row + 2) * (4 * chunk + lane + 3)) % 17 - 8);
+                prepare_packed_word(5'd10, word);
+
+                if (chunk == 0) begin
+                    append_instruction(r_type(7'h0B, 7'h00, row_rd, 5'(1 + chunk), 5'd10));
+                end else begin
+                    append_instruction(r_type(7'h0B, 7'h00, 5'd11, 5'(1 + chunk), 5'd10));
+                    append_instruction(r_type(7'h33, 7'h00, row_rd, row_rd, 5'd11));
+                end
+            end
+        end
+
+        @(negedge clk);
+        rst_n = 1'b1;
+        repeat (instruction_count + 4) @(posedge clk);
+        #1;
+
+        for (int row = 0; row < 4; row++) begin
+            if (dut.rf.registers[12 + row] !== expected_rows[row])
+                $fatal(1, "CPU layer row %0d got %0d, expected %0d",
+                       row, $signed(dut.rf.registers[12 + row]), expected_rows[row]);
+            $display("CPU layer row %0d: %0d", row, $signed(dut.rf.registers[12 + row]));
+        end
+        $display("CPU packed INT8 dense-layer check passed");
+    endtask
+
+    initial begin
+        if (RUN_FULL_LAYER)
+            run_full_layer();
+        else
+            run_four_element_benchmark();
         $finish;
     end
+endmodule
+
+module riscv_dot4_layer_tb;
+    riscv_dot4_tb #(.RUN_FULL_LAYER(1'b1)) fixture();
 endmodule

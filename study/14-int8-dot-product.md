@@ -163,7 +163,7 @@ The first CPU benchmark runs a four-term dot product two ways on the same pipeli
 
 To rerun in Vivado, open `project.xpr`, select `riscv_dot4_tb` as the simulation top, and run Behavioral Simulation. The Tcl console should print `CPU DOT4 benchmark passed: result -19, scalar 10 cycles, packed 4 cycles`. The [pipeline study note](13-pipeline-architecture.md#session-9-second-step--packed-dot4-in-the-cpu) describes the custom encoding and where it connects to EX.
 
-Extend to the full 4×16 workload on the CPU after the four-element check. Data memory, a branch loop, and a benchmark that includes loads and packing are later improvements. Treat the standalone comparison, the CPU compute-only comparison, and any future full workload measurements as distinct experiments with their own baselines.
+The full packed 4×16 CPU check extends the four-element benchmark. Data memory, a branch loop, and a benchmark that includes loads and packing are possible extensions.
 
 ## Session 10 — demo and waveform
 
@@ -171,9 +171,17 @@ Rerun the standalone dense-layer benchmark and the CPU instruction benchmark. Ca
 
 Both benchmarks passed on the final RTL in XSim 2025.2. The [annotated waveform](figures/cpu-dot4-waveform.png) was derived from the captured signal values. Each row starts at its own first fetch, so the horizontal axis measures elapsed periods within a kernel. The scalar result reaches `x14` at period 10. The packed result reaches `x15` at period 4, and the immediately dependent `ADDI` writes `x16=-18` one period later.
 
-To inspect the same signals in Vivado, open Behavioral Simulation with `riscv_dot4_tb` as the top. Add `clk` and `instr_addr` from the testbench and `wb_write_enable`, `memwb_rd`, and `memwb_result` from `dut` to the waveform. Set the result signal radix to signed decimal. The first scalar instruction is at byte address `92` and `DOT4` is at byte address `120`. A writeback is visible on a rising edge when `wb_write_enable` is already high and `memwb_rd` selects the destination.
+To inspect the same signals in Vivado, open Behavioral Simulation with `riscv_dot4_tb` as the top. The [saved waveform configuration](../project/riscv_dot4_tb_behav.wcfg) selects the clock, fetch address, cycle counters, and writeback signals. It displays the result in signed decimal and opens near the final writebacks. The first scalar instruction is at byte address `92` and `DOT4` is at byte address `120`. A writeback is visible on a rising edge when `wb_write_enable` is already high and `memwb_rd` selects the destination.
 
 For a walkthrough, start with the four matching dense-layer outputs. The standalone parallel datapath used 31 cycles compared with 95 for one multiplier reused across four lanes. At their common post-route-tested 50 MHz target, the cycle counts imply 0.62 µs and 1.90 µs, with 160 more LUTs for the parallel build. Then show the CPU waveform and explain how a custom instruction reduced one four-element dot product from seven instructions to one. The CPU result measures 10 versus 4 elapsed cycles in XSim, with operand setup outside both windows.
+
+## Follow-on — verify the full packed layer on the CPU
+
+Reuse the existing CPU and the same deterministic fixture as the standalone benchmark. Prepare the four packed input words once and keep them in `x1` through `x4`. For each row, prepare one packed weight word at a time in `x10`. Write the first `DOT4` result into the row's accumulator in `x12` through `x15`. For the next three chunks, write the partial result to `x11` and add it to the accumulator with the immediately following `ADD`. This gives four `DOT4` and three `ADD` operations per row and exercises forwarding from the packed instruction into register-register addition.
+
+Generate straight-line instructions from the testbench using the existing fixture helpers. Use a separate simulation top for this full-layer check so the original benchmark keeps its exact measurement window. The full-layer check verifies the CPU's architectural register outputs against the standalone reference values `[-128, -166, -272, -174]`. The scalar comparison for this workload would need an agreed input preparation or memory strategy.
+
+XSim 2025.2 matched all four reference outputs in `x12` through `x15`. The original four-element benchmark still passed at 10 and 4 cycles. To rerun the full-layer check in Vivado, set `riscv_dot4_layer_tb` as the simulation top, run Behavioral Simulation, then choose **Run All** to reach the final result. The Tcl console should print `CPU packed INT8 dense-layer check passed`. The new check verifies correctness with an unrolled program that prepares its inputs through instructions. A full-layer performance comparison should account for how both kernels load or prepare operands.
 
 ## Learning workflow for each step
 
