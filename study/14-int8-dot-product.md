@@ -155,7 +155,7 @@ Reuse the same SystemVerilog driver and scoreboard. Let the driver feed the same
 | 9 | If Session 8 passes, add and verify scalar `MUL` and one custom packed dot-product instruction in separate steps. Start with a four-element CPU check. Otherwise use this session for the standalone reports and demo. | Both instruction sequences produce the same result, or the standalone results are ready to publish. |
 | 10 | Rerun the demo, publish measured results in the README, capture one annotated waveform, and rehearse the explanation. | A reader can reproduce the comparison and identify what the numbers include. |
 
-The current CPU testbench uses the single-cycle core's internal signals and timing. Session 6 needs a pipeline-aware check that observes stage behavior and eventually architectural writeback. The reference stays available on `single_cycle`.
+The CPU testbench on `main` checks fetch, stage behavior, and architectural writeback. The `single_cycle` branch retains the reference core and its arithmetic test.
 
 ## CPU integration and later work
 
@@ -164,6 +164,16 @@ The first CPU benchmark runs a four-term dot product two ways on the same pipeli
 To rerun in Vivado, open `project.xpr`, select `riscv_dot4_tb` as the simulation top, and run Behavioral Simulation. The Tcl console should print `CPU DOT4 benchmark passed: result -19, scalar 10 cycles, packed 4 cycles`. The [pipeline study note](13-pipeline-architecture.md#session-9-second-step--packed-dot4-in-the-cpu) describes the custom encoding and where it connects to EX.
 
 Extend to the full 4×16 workload on the CPU after the four-element check. Data memory, a branch loop, and a benchmark that includes loads and packing are later improvements. Treat the standalone comparison, the CPU compute-only comparison, and any future full workload measurements as distinct experiments with their own baselines.
+
+## Session 10 — demo and waveform
+
+Rerun the standalone dense-layer benchmark and the CPU instruction benchmark. Capture the CPU clock, fetch address, write enable, destination, and result in XSim. Mark each kernel's first fetch and its result writeback by sampling the signals immediately before the rising edges. Place the two windows on the same scale so the reader can count the elapsed clock periods. Show the matching `-19` values and the following write of `-18` as a check of forwarding.
+
+Both benchmarks passed on the final RTL in XSim 2025.2. The [annotated waveform](figures/cpu-dot4-waveform.png) was derived from the captured signal values. Each row starts at its own first fetch, so the horizontal axis measures elapsed periods within a kernel. The scalar result reaches `x14` at period 10. The packed result reaches `x15` at period 4, and the immediately dependent `ADDI` writes `x16=-18` one period later.
+
+To inspect the same signals in Vivado, open Behavioral Simulation with `riscv_dot4_tb` as the top. Add `clk` and `instr_addr` from the testbench and `wb_write_enable`, `memwb_rd`, and `memwb_result` from `dut` to the waveform. Set the result signal radix to signed decimal. The first scalar instruction is at byte address `92` and `DOT4` is at byte address `120`. A writeback is visible on a rising edge when `wb_write_enable` is already high and `memwb_rd` selects the destination.
+
+For a walkthrough, start with the four matching dense-layer outputs. The standalone parallel datapath used 31 cycles compared with 95 for one multiplier reused across four lanes. At their common post-route-tested 50 MHz target, the cycle counts imply 0.62 µs and 1.90 µs, with 160 more LUTs for the parallel build. Then show the CPU waveform and explain how a custom instruction reduced one four-element dot product from seven instructions to one. The CPU result measures 10 versus 4 elapsed cycles in XSim, with operand setup outside both windows.
 
 ## Learning workflow for each step
 

@@ -2,7 +2,7 @@
 
 This SystemVerilog project asks how much faster a four-lane INT8 dot product can compute the outputs of a small dense layer, and what FPGA resources and clock timing that speed costs. The demo computes four 32-bit sums from one 16-element input vector and a 4×16 weight matrix.
 
-The first benchmark compares a one-lane datapath that reuses a multiplier with a four-lane datapath that evaluates four products in parallel. Both take the same packed input words and must produce identical results. The follow-on goal is to run a custom packed dot-product instruction on the RISC-V pipeline and compare it with scalar multiplication and addition on the same core.
+The standalone benchmark compares a one-lane datapath that reuses a multiplier with a four-lane datapath that evaluates four products in parallel. A second benchmark runs a custom packed dot-product instruction on the RISC-V pipeline and compares it with scalar multiplication and addition on the same core.
 
 ## Project status
 
@@ -32,9 +32,13 @@ The [FPGA study note](study/14-int8-dot-product.md#session-5--compare-fpga-imple
 
 On the same CPU pipeline, a four-element dot product produces `-19` in both forms. The scalar kernel uses four `MUL` and three `ADD` instructions and takes 10 elapsed cycles. The packed kernel uses one `DOT4` and takes 4 elapsed cycles. XSim counts from the first kernel fetch edge to the final writeback edge. The operands are prepared before these windows. The 50 MHz FPGA result above applies to the standalone timing fixture. [CPU benchmark setup](study/14-int8-dot-product.md#cpu-integration-and-later-work)
 
-## Two-week target
+![XSim waveform with seven scalar instruction fetches and result writeback at cycle 10, one packed instruction fetch and result writeback at cycle 4, and dependent writeback at cycle 5](study/figures/cpu-dot4-waveform.png)
 
-Finish with a reproducible four-output demo, a one-lane versus four-lane cycle comparison, and a short explanation of the tradeoffs. Add Vivado implementation results when timing and utilization reports are available. Attempt the CPU instruction demo once dependent arithmetic passes through the pipeline. The [two-week study plan](study/14-int8-dot-product.md) lists the daily checkpoints, benchmark rules, and finish criteria.
+## Reproduce the demo
+
+- Run the [standalone XSim benchmark](study/14-int8-dot-product.md#session-4--benchmark-the-full-dense-layer) to verify all four row outputs and the 95 versus 31 cycle comparison.
+- Run the [FPGA measurement script](study/14-int8-dot-product.md#session-5--compare-fpga-implementation) to regenerate the post-route timing and utilization reports.
+- Run [the CPU benchmark in Vivado](study/14-int8-dot-product.md#cpu-integration-and-later-work) with `riscv_dot4_tb` as the simulation top. The [demo walkthrough](study/14-int8-dot-product.md#session-10--demo-and-waveform) explains the waveform markers and benchmark tradeoffs.
 
 ## Tools and repository
 
