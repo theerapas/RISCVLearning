@@ -159,7 +159,9 @@ The current CPU testbench uses the single-cycle core's internal signals and timi
 
 ## CPU integration and later work
 
-When the pipeline is ready, start with a four-term dot product computed two ways on the same pipeline. Use scalar `MUL` and `ADD` with sign-extended byte operands, then a custom instruction that reads two packed registers and writes a signed 32-bit sum through normal writeback. Use an unrolled testbench program and prepared registers initially. Review operand setup, the custom encoding, EX latency, and forwarding behavior before implementing either instruction. Compare the two compute windows from first kernel fetch through final result writeback, excluding fixture setup for both. Verify that a following instruction can consume the packed result correctly.
+The first CPU benchmark runs a four-term dot product two ways on the same pipeline. The program prepares sign-extended scalar operands and two packed registers, then uses four `MUL` and three `ADD` instructions for the scalar kernel and one `DOT4` for the packed kernel. Both produce `-19`, and an immediate consumer of `DOT4` produces `-18`. The XSim windows run from the first kernel fetch edge through final writeback, with 10 elapsed cycles for scalar and 4 for packed. Setup and the consumer check are outside both windows. These results measure CPU cycles in behavioral simulation. A CPU implementation run is needed to measure clock timing.
+
+To rerun in Vivado, open `project.xpr`, select `riscv_dot4_tb` as the simulation top, and run Behavioral Simulation. The Tcl console should print `CPU DOT4 benchmark passed: result -19, scalar 10 cycles, packed 4 cycles`. The [pipeline study note](13-pipeline-architecture.md#session-9-second-step--packed-dot4-in-the-cpu) describes the custom encoding and where it connects to EX.
 
 Extend to the full 4×16 workload on the CPU after the four-element check. Data memory, a branch loop, and a benchmark that includes loads and packing are later improvements. Treat the standalone comparison, the CPU compute-only comparison, and any future full workload measurements as distinct experiments with their own baselines.
 

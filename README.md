@@ -6,7 +6,7 @@ The first benchmark compares a one-lane datapath that reuses a multiplier with a
 
 ## Project status
 
-The `single_cycle` branch contains the arithmetic reference CPU. The five-stage pipeline on `main` runs `ADDI`, `ADD`, and scalar `MUL` with data forwarding in XSim. Both clocked dot-product variants pass the full-layer XSim benchmark and meet timing at 50 MHz in the FPGA timing fixture. The custom packed dot-product instruction is the next CPU milestone.
+The `single_cycle` branch contains the arithmetic reference CPU. The five-stage pipeline on `main` runs `ADDI`, `ADD`, scalar `MUL`, and the custom packed `DOT4` instruction with data forwarding in XSim. Both clocked dot-product variants pass the full-layer XSim benchmark and meet timing at 50 MHz in the FPGA timing fixture.
 
 ## Benchmark results
 
@@ -27,6 +27,10 @@ Both designs met the 20 ns target in Vivado 2025.2 after routing for `xc7k70tfbv
 | Four parallel multipliers | 280 | 120 | 0 | 0.62 µs |
 
 The [FPGA study note](study/14-int8-dot-product.md#session-5--compare-fpga-implementation) gives the build commands, timing slack, and scope of the comparison.
+
+## CPU instruction benchmark
+
+On the same CPU pipeline, a four-element dot product produces `-19` in both forms. The scalar kernel uses four `MUL` and three `ADD` instructions and takes 10 elapsed cycles. The packed kernel uses one `DOT4` and takes 4 elapsed cycles. XSim counts from the first kernel fetch edge to the final writeback edge. The operands are prepared before these windows. The 50 MHz FPGA result above applies to the standalone timing fixture. [CPU benchmark setup](study/14-int8-dot-product.md#cpu-integration-and-later-work)
 
 ## Two-week target
 

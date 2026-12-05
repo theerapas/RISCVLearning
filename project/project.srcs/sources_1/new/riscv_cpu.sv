@@ -35,10 +35,12 @@ module riscv_cpu(
 
     localparam logic [2:0] ALU_ADD = 3'b000;
     localparam logic [2:0] ALU_MUL = 3'b101;
+    localparam logic [2:0] EX_DOT4 = 3'b110;
 
     logic id_is_addi;
     logic id_is_add;
     logic id_is_mul;
+    logic id_is_dot4;
     logic id_uses_rs2;
     logic id_valid;
     logic [4:0] id_rs1;
@@ -64,6 +66,8 @@ module riscv_cpu(
     logic [31:0] ex_rs1_value;
     logic [31:0] ex_rs2_value;
     logic [31:0] ex_operand_b;
+    logic [31:0] ex_alu_result;
+    logic signed [31:0] ex_dot4_result;
     logic [31:0] ex_result;
 
     logic exmem_valid;
@@ -103,7 +107,9 @@ module riscv_cpu(
                        && (ifid_instr[31:25] == 7'b0000000);
     assign id_is_mul = (ifid_instr[6:0] == 7'b0110011) && (ifid_instr[14:12] == 3'b000)
                        && (ifid_instr[31:25] == 7'b0000001);
-    assign id_uses_rs2 = id_is_add || id_is_mul;
+    assign id_is_dot4 = (ifid_instr[6:0] == 7'b0001011) && (ifid_instr[14:12] == 3'b000)
+                        && (ifid_instr[31:25] == 7'b0000000);
+    assign id_uses_rs2 = id_is_add || id_is_mul || id_is_dot4;
     assign id_valid = ifid_valid && (id_is_addi || id_uses_rs2);
     assign id_rs1 = ifid_instr[19:15];
     assign id_rs2 = id_uses_rs2 ? ifid_instr[24:20] : 5'd0;
@@ -141,7 +147,12 @@ module riscv_cpu(
                 idex_rs2_value <= id_rs2_value;
                 idex_rd <= ifid_instr[11:7];
                 idex_immediate <= id_immediate;
-                idex_alu_op <= id_is_mul ? ALU_MUL : ALU_ADD;
+                if (id_is_dot4)
+                    idex_alu_op <= EX_DOT4;
+                else if (id_is_mul)
+                    idex_alu_op <= ALU_MUL;
+                else
+                    idex_alu_op <= ALU_ADD;
                 idex_use_imm <= id_is_addi;
                 idex_reg_write <= 1'b1;
             end
@@ -172,8 +183,16 @@ module riscv_cpu(
         .data_a(ex_rs1_value),
         .data_b(ex_operand_b),
         .op_control(idex_alu_op),
-        .data_out(ex_result)
+        .data_out(ex_alu_result)
     );
+
+    int8_dot4 execute_dot4 (
+        .packed_a(ex_rs1_value),
+        .packed_b(ex_operand_b),
+        .dot_product(ex_dot4_result)
+    );
+
+    assign ex_result = (idex_alu_op == EX_DOT4) ? ex_dot4_result : ex_alu_result;
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin

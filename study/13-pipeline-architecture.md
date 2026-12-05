@@ -133,3 +133,11 @@ In the ALU test, verify `-3 × 7 = -21` and that `0x80000000 × 2` produces a lo
 
 XSim 2025.2 passed the standalone ALU test and the CPU test. The CPU committed `x15=-21`, `x16=-14`, and `x17=9`. The earlier ADDI, ADD, and forwarding checks still passed. The scalar instructions are ready for a four-term dot-product program. The next step will add a custom packed instruction and compare it with that scalar program.
 
+### Session 9 second step — packed DOT4 in the CPU
+
+Use the project mnemonic `dot4 rd, rs1, rs2`. It uses the standard R-type field positions with `custom-0` opcode `7'b0001011`, `funct3=3'b000`, and `funct7=7'b0000000`. The two forwarded operands supply the four signed bytes in each packed word. The existing combinational `int8_dot4` datapath runs in EX, and a result selector sends its output through the normal EX/MEM and MEM/WB registers. The clocked standalone benchmark wrappers have their own transaction interface and remain separate. [RISC-V opcode map](https://docs.riscv.org/reference/isa/unpriv/rv-32-64g.html)
+
+Run one testbench program on the CPU. Its setup instructions prepare the scalar operands and packed words. The scalar kernel runs four `MUL` and three `ADD` instructions to produce `-19` in `x14`. The packed kernel executes one `DOT4` to produce `-19` in `x15`. An immediately following `ADDI` must consume the packed result and write `-18` to `x16`. Count the difference between the first kernel fetch edge and the result writeback edge. With this pipeline, expect 10 elapsed cycles for the seven-instruction scalar kernel and 4 for the one-instruction packed kernel. Exclude setup and the consumer check from both timing windows.
+
+Vivado 2025.2 passed both the CPU regression and [the DOT4 benchmark](../project/project.srcs/sim_1/new/riscv_dot4_tb.sv) through the project simulation file set. XSim measured 10 and 4 elapsed cycles and verified `x14=-19`, `x15=-19`, and `x16=-18`. `DOT4` uses the forwarding and writeback path already tested by `ADD` and `MUL`.
+
