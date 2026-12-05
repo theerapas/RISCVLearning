@@ -125,3 +125,11 @@ Forward `rs1` and `rs2` independently with the existing priority. For each sourc
 
 XSim 2025.2 passed the ADDI and ADD pipeline checks and both-source forwarding checks. The mixed-source ADD wrote `x3=22`. A consumer whose `rs2` was written at the same edge that ID captured the operand wrote `x10=2`. Two consecutive writes to `x11` were followed by `add x12, x11, x11`, which used `9` on both inputs and wrote `x12=18`. The next step can reuse this two-register path for scalar `MUL`.
 
+### Session 9 first step — scalar MUL
+
+Decode the standard R-type `MUL` with opcode `7'b0110011`, `funct3=3'b000`, and `funct7=7'b0000001`. Select ALU control `3'b101` and use the same two register operands, forwarding, and writeback as `ADD`. In RV32, `MUL` writes the low 32 bits of the product. The low bits are the same for signed and unsigned interpretations of the operand bit patterns, so a 32-bit ALU result is sufficient. The multiplier is combinational in EX for this experiment. That choice preserves pipeline cycle behavior and leaves CPU timing measurement to a future implementation run. [Official opcode table](https://raw.githubusercontent.com/riscv/riscv-opcodes/master/extensions/rv_m) · [RISC-V instruction manual](https://docs.riscv.org/reference/isa/v20240411/_attachments/riscv-unprivileged.pdf#page=84)
+
+In the ALU test, verify `-3 × 7 = -21` and that `0x80000000 × 2` produces a low word of zero. In the CPU test, immediately follow the two operand-producing ADDIs with `MUL`. Check `-21`, an ADD that consumes the product on the next cycle and produces `-14`, and a second `MUL` that gives `9` from two negative operands. Keep the existing ADDI and ADD checks.
+
+XSim 2025.2 passed the standalone ALU test and the CPU test. The CPU committed `x15=-21`, `x16=-14`, and `x17=9`. The earlier ADDI, ADD, and forwarding checks still passed. The scalar instructions are ready for a four-term dot-product program. The next step will add a custom packed instruction and compare it with that scalar program.
+

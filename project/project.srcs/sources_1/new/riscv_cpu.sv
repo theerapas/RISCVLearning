@@ -34,9 +34,12 @@ module riscv_cpu(
     logic [31:0] ifid_instr;
 
     localparam logic [2:0] ALU_ADD = 3'b000;
+    localparam logic [2:0] ALU_MUL = 3'b101;
 
     logic id_is_addi;
     logic id_is_add;
+    logic id_is_mul;
+    logic id_uses_rs2;
     logic id_valid;
     logic [4:0] id_rs1;
     logic [4:0] id_rs2;
@@ -98,9 +101,12 @@ module riscv_cpu(
     assign id_is_addi = (ifid_instr[6:0] == 7'b0010011) && (ifid_instr[14:12] == 3'b000);
     assign id_is_add = (ifid_instr[6:0] == 7'b0110011) && (ifid_instr[14:12] == 3'b000)
                        && (ifid_instr[31:25] == 7'b0000000);
-    assign id_valid = ifid_valid && (id_is_addi || id_is_add);
+    assign id_is_mul = (ifid_instr[6:0] == 7'b0110011) && (ifid_instr[14:12] == 3'b000)
+                       && (ifid_instr[31:25] == 7'b0000001);
+    assign id_uses_rs2 = id_is_add || id_is_mul;
+    assign id_valid = ifid_valid && (id_is_addi || id_uses_rs2);
     assign id_rs1 = ifid_instr[19:15];
-    assign id_rs2 = id_is_add ? ifid_instr[24:20] : 5'd0;
+    assign id_rs2 = id_uses_rs2 ? ifid_instr[24:20] : 5'd0;
 
     immediate_generator imm_gen (
         .instruction(ifid_instr),
@@ -135,7 +141,7 @@ module riscv_cpu(
                 idex_rs2_value <= id_rs2_value;
                 idex_rd <= ifid_instr[11:7];
                 idex_immediate <= id_immediate;
-                idex_alu_op <= ALU_ADD;
+                idex_alu_op <= id_is_mul ? ALU_MUL : ALU_ADD;
                 idex_use_imm <= id_is_addi;
                 idex_reg_write <= 1'b1;
             end

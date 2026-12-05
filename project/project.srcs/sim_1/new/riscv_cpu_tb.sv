@@ -52,6 +52,11 @@ module riscv_cpu_tb();
                 32'd60: instr_rdata = 32'h00400593; // addi x11, x0, 4
                 32'd64: instr_rdata = 32'h00900593; // addi x11, x0, 9
                 32'd68: instr_rdata = 32'h00B58633; // add x12, x11, x11
+                32'd72: instr_rdata = 32'hFFD00693; // addi x13, x0, -3
+                32'd76: instr_rdata = 32'h00700713; // addi x14, x0, 7
+                32'd80: instr_rdata = 32'h02E687B3; // mul x15, x13, x14
+                32'd84: instr_rdata = 32'h00E78833; // add x16, x15, x14
+                32'd88: instr_rdata = 32'h02D688B3; // mul x17, x13, x13
                 default: instr_rdata = 32'h00000013; // nop
             endcase
         end else begin
@@ -226,6 +231,14 @@ module riscv_cpu_tb();
         check_register(5'd10, 32'd2);
         check_register(5'd12, 32'd18);
         $display("CPU two-source forwarding checks passed");
+
+        // Five more instructions follow PC 68, ending with the second MUL.
+        repeat (5) @(posedge clk);
+        #1;
+        check_register(5'd15, -32'sd21);
+        check_register(5'd16, -32'sd14);
+        check_register(5'd17, 32'd9);
+        $display("CPU scalar MUL checks passed");
         $finish;
     end
 endmodule

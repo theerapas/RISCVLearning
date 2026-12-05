@@ -27,7 +27,7 @@ module alu(
     output logic [31:0] data_out
     );
 
-    // op_control = 000 (ADD), 001 (SUB), 010 (AND), 011 (OR), 100 (XOR), other -> 0
+    // op_control = 000 (ADD), 001 (SUB), 010 (AND), 011 (OR), 100 (XOR), 101 (MUL)
     always_comb begin
         case (op_control)
             3'b000: data_out = data_a + data_b;
@@ -35,6 +35,7 @@ module alu(
             3'b010: data_out = data_a & data_b;
             3'b011: data_out = data_a | data_b;
             3'b100: data_out = data_a ^ data_b;
+            3'b101: data_out = data_a * data_b;
             default: data_out = 32'd0;
         endcase
     end
