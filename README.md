@@ -1,6 +1,6 @@
-# RISC-V INT8 Dot-Product Acceleration
+# RISC-V Processor for INT8 Neural-Network Inference
 
-I built this project to practice writing SystemVerilog and learn how to build a CPU. It gave me a chance to put the computer architecture concepts I studied at university into practice outside class.
+I built this project to practice SystemVerilog and computer architecture. The goal is to run a small trained neural network on a RISC-V processor with signed INT8 acceleration that I designed, then measure when adding more arithmetic hardware stops making inference faster.
 
 The project tests how much time we can save by multiplying four pairs of signed 8-bit numbers at once. The demo uses 16 input values and a 4×16 weight matrix to produce four 32-bit sums, one per row.
 
@@ -45,10 +45,14 @@ The CPU also runs a program that uses `DOT4` and `ADD` to compute the whole laye
 - **Full layer on the CPU.** Set `riscv_dot4_layer_tb` as the simulation top. Start Behavioral Simulation and choose **Run All**. Expect `[-128, -166, -272, -174]` in `x12` through `x15`. [Full-layer walkthrough](study/14-int8-dot-product.md#follow-on--verify-the-full-packed-layer-on-the-cpu)
 - **Standalone circuit and FPGA results.** Run the XSim benchmark to check the outputs and cycle counts. Run the Vivado script to rebuild the timing and resource reports. [XSim commands](study/14-int8-dot-product.md#session-4--benchmark-the-full-dense-layer) · [Vivado commands](study/14-int8-dot-product.md#session-5--compare-fpga-implementation)
 
-## Future Work
+## Roadmap
 
-- Add load and store instructions and a conditional branch so the CPU can read data from memory and process it in a loop.
-- Compare scalar and `DOT4` programs across the whole layer. Count the cycles for loading data, packing inputs, and adding partial results. [Project plan](study/00-project-plan.md)
+1. **Verify the CPU.** Compare RTL register writes against a Python reference, then expand the directed tests with reproducible instruction sequences and coverage tracking.
+2. **Run a kernel from memory.** Add loads, stores, and a conditional branch in small steps. Verify load-use stalls and taken-branch flushing before timing a loop.
+3. **Run a trained INT8 classifier.** Compare scalar and `DOT4` inference against Python using inputs and weights held in memory. Try an integrated Basys 3 build if resources allow.
+4. **Measure where wider hardware helps.** Use the classifier to compare `DOT4` with a wider accelerator. Include data movement and accumulation in end-to-end timing, and measure single-input latency separately from batched throughput. A small systolic array is one design to explore.
+
+The next step is one Python-vs-RTL test using a `DOT4` followed by a dependent `ADD`. [Study plan and open design decisions](study/00-project-plan.md)
 
 ## Tools and repository
 

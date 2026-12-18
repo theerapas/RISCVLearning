@@ -1,64 +1,48 @@
-# Project plan: a small pipelined RISC-V CPU
+# Project plan for RISC-V neural-network inference
 
-## Project goal
+## Goal
 
-Build a single-issue, in-order, five-stage pipelined RISC-V CPU in SystemVerilog and use it to study acceleration of signed INT8 dot products for a small dense inference layer. The completed single-cycle CPU provides a reference for the original arithmetic instructions and reusable components.
+Run a small trained neural network on a RISC-V processor and signed INT8 arithmetic hardware designed in this project. Start with a single dense classifier. Use it to answer the project question: **When does adding more computing hardware stop making an AI application faster?**
 
-The first pipelined version will support the original arithmetic subset of ADDI, ADD, SUB, AND, OR, and XOR. The [two-week INT8 study plan](14-int8-dot-product.md) puts a verified standalone benchmark first, then schedules CPU integration after dependent arithmetic passes. Branches and loads/stores are follow-on milestones for a benchmark that includes data-memory traffic.
+## Current baseline
 
-## Current reference design
+- The single-issue, in-order, five-stage core supports ADDI, ADD, MUL, and the custom DOT4 instruction. Forwarding lets a dependent instruction use an earlier result before it reaches the register file. The single-cycle reference is saved on the `single_cycle` branch.
+- Directed tests exercise forwarding, reset, and x0 behavior. INT8 tests cover mixed signs, lane isolation, and the positive DOT4 extreme of 65,536. The CPU testbench checks an immediate DOT4 consumer and computes all four outputs of a 4×16 dense layer.
+- The CPU currently fetches instructions from an external source and advances the PC by four bytes. Data memory and control-flow instructions are future work.
+- The README records CPU and standalone benchmarks and routed timing for the standalone circuits on a Kintex-7 target. The CPU arithmetic benchmark starts with operands ready in registers. The standalone layer benchmark excludes packing and accumulation of partial sums.
 
-The existing single-cycle design executes ADDI and five R-type operations and advances the PC by four. The learner reports that both the standalone ALU testbench and CPU-level testbench pass. Its program-counter, register-file, immediate-generator, ALU, instruction decode, and testbench choices provide a known behavior to compare against while building the pipeline.
+See the [pipeline architecture](13-pipeline-architecture.md) and [INT8 study notes](14-int8-dot-product.md) for the design and measurements.
 
-The single-cycle CPU processes one instruction through its combinational datapath in one cycle. The pipelined CPU will split that work across stages, so the CPU integration will be refactored. The ALU and register file should remain conceptually reusable.
+## Phase 1 — Verify the current CPU
 
-## Pipeline model
+Start with one short program that executes DOT4 followed by a dependent ADD. A sequential Python model predicts the destination register and 32-bit value of each architectural write. Compare that sequence to RTL writeback. The existing directed tests can still check the timing and internal forwarding paths.
 
-The planned pipeline has five stages:
+Expand to thousands of reproducible instruction sequences using recorded random seeds. Include both operand positions, different producer-to-consumer distances, competing writes to the same register, x0, ADDI immediate boundaries, MUL low-word truncation, and signed DOT4 extremes. Record covered cases, bugs, and fixes so a failing sequence can become a small regression test.
 
-| Stage | Responsibility |
-|---|---|
-| IF - Instruction Fetch | Select the current instruction address, receive the instruction, and calculate the sequential next address. |
-| ID - Instruction Decode | Decode fields and control, read the register file, and prepare immediates. |
-| EX - Execute | Perform ALU work and, later, branch comparison and target calculation. |
-| MEM - Memory Access | Pass arithmetic results through initially; later, perform data-memory reads and writes. |
-| WB - Write Back | Commit a completed result to the register file. |
+## Phase 2 — Run a kernel from memory
 
-Pipeline registers between stages preserve each instruction's PC, operand values, destination, and control information until the next stage uses them. Multiple instructions can occupy different stages at the same time. This increases throughput, while also introducing dependencies between in-flight instructions.
+Choose the data-memory interface and timing first. Add aligned LW and SW in small steps, then test how a dependent instruction waits when load data arrives too late for forwarding. Add a conditional branch to support a counted loop. Verify that a taken branch discards younger instructions, including a store that would otherwise change memory.
 
-## Learning roadmap
+The checkpoint is a program that loads packed operands, executes DOT4, adds partial sums, and stores a result. Compare against a scalar implementation and include operand loads, any runtime packing, accumulation, and stores in the timing. Add jumps when a program needs them.
 
-1. **Translate the pipeline contract into RTL interfaces:** define the stage-register signals and their clocked update behavior using the agreed stage fields, reset behavior, valid bits, and instruction-source timing.
-2. **Build the pipeline skeleton:** add stage registers and valid/bubble handling, then verify that instructions and their PCs advance through the stages.
-3. **Pipeline the existing arithmetic subset:** carry decode and operands into execute, carry the result and write controls toward writeback, and commit results in order. Start with independent instructions.
-4. **Handle data hazards:** add forwarding from later pipeline stages to execute inputs. Test dependent instructions and verify that the newest older result is selected.
-5. **Try the INT8 CPU demo.** After the standalone datapath is verified and the pipeline can handle dependencies, compare scalar `MUL` and `ADD` with a custom packed dot product and `ADD` in a short straight-line kernel.
-6. **Extend the benchmark to data memory.** When ready, add loads and stores, choose their timing, and handle load-use dependencies. Add BEQ with EX-stage resolution and squashing of younger instructions to support a looped workload.
-7. **Report results at each scope.** Compare verified outputs and cycles, and pair each timing or utilization figure with the hardware configuration it measures.
+## Phase 3 — Run a trained model with DOT4
 
-The learner prefers a small number of meaningful milestones, so related stage wiring can be grouped after each stage contract is clear. Do not implement the complete pipeline in one pass.
+Train a small classifier in PyTorch. Export input vectors, INT8 weights, and the parameters needed by the chosen integer inference scheme. Decide how scaling, rounding, bias, and accumulation work before implementing them. Run scalar and DOT4 versions of the same model from memory. Compare hardware outputs to the Python integer reference and measure the quantized model's task accuracy against the floating-point model separately.
 
-## Existing decisions to preserve
+The checkpoint is a reproducible simulation that reads inputs and weights from memory and writes predictions. Try an integrated Basys 3 build if resources allow. Report the actual target, utilization, and achieved timing before claiming FPGA performance.
 
-- ISA base: 32-bit RISC-V integer registers and 32-bit instructions for the current subset.
-- x0 always reads as zero and ignores writes.
-- PC reset is synchronous, active low, on the rising edge, and sets the PC to zero.
-- Register-file writes occur on the rising edge; x1 through x31 are not reset.
-- The current instruction source is external: the testbench supplies instruction bits in response to the instruction address.
-- Ordinary sequential execution advances by four bytes.
+## Phase 4 — Test wider accelerator designs
 
-## Agreed initial pipeline choices
+Use the model benchmark to choose a small experiment in parallel dot products or matrix multiplication. Compare ways to supply data and reuse weights. Explore a 4×4 systolic array if it fits the workload and learning goals.
 
-- Single-issue, in-order execution with the five stages listed above.
-- Keep the current arithmetic instruction subset for the first pipelined version.
-- Initially use a combinational instruction source for simulation. Decide separately whether FPGA block RAM timing is a later target.
-- Carry a valid bit with each stage's control/data. Reset valid bits to zero so uninitialized payload data cannot cause architectural writes. A bubble is an invalid stage entry with no architectural side effects.
-- Do not implement data memory until its read/write timing is explicitly chosen.
-- Resolve BEQ in EX as a later step, then squash younger instructions on a taken branch.
+Time the same model from inputs available in memory to outputs written back. Keep the model and starting data layout fixed for the main comparison. Report cycles, clock period, elapsed time, and FPGA resources where available. Separate single-input latency from batched throughput. Measure operand delivery, computation, and result handling where possible so the results can show where adding compute stops saving time.
 
-## Choices still to make
+## Existing design decisions and open choices
 
-The single-cycle reference is saved in the single_cycle Git branch. The main branch is for the pipelined CPU. Before memory instructions, choose the data-memory timing model.
+- The current core has 32-bit registers and instructions. x0 reads as zero and ignores writes. Register-file writes occur on the rising edge, and x1 through x31 are not reset.
+- PC reset is synchronous, active low, and sets the PC to zero on a rising edge. Pipeline valid bits are cleared on reset to prevent pending instructions from changing architectural state.
+- The instruction source is currently external and combinational in simulation. FPGA instruction-memory timing is a separate decision.
+- Earlier planning proposed BEQ resolved in execute. BNE is another candidate for a counted loop. Choose the first branch instruction and confirm its resolution stage before implementation.
+- Data-memory timing, quantization details, accelerator interface, and FPGA integration remain open. Record each choice in the relevant study note before changing RTL.
 
-The related architecture explanation and stage-boundary notes are in 13-pipeline-architecture.md.
-
+At each checkpoint, explain the design and expected behavior, verify one small case, and record what the result establishes before moving on.
