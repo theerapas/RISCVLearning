@@ -4,12 +4,17 @@ I built this project to practice writing SystemVerilog and learn how to build a 
 
 The project tests how much time we can save by multiplying four pairs of signed 8-bit numbers at once. The demo uses 16 input values and a 4×16 weight matrix to produce four 32-bit sums, one per row.
 
-- **CPU, 10 to 4 cycles.** On the same RISC-V core, one `DOT4` instruction replaces seven instructions for a four-element dot product. The inputs are ready in registers before the measurement starts.
-- **Standalone circuit, 95 to 31 cycles.** Four multipliers process the 16 requests for the whole layer faster than one reused multiplier. Each of the four rows takes four requests.
+![XSim cycles for two separate tests. The CPU takes 10 cycles with MUL and ADD or 4 with DOT4. The standalone circuit takes 95 cycles with one multiplier or 31 with four.](docs/cycles.png)
+
+The [CPU test](#cpu-instruction-benchmark) starts with both operands in registers. The [standalone test](#standalone-dot-product-benchmark) covers the whole layer, with four requests per row. Each chart has its own scale.
 
 ## Project status
 
 The `single_cycle` branch contains the reference CPU. The five-stage CPU on `main` runs `ADDI`, `ADD`, `MUL`, and the custom `DOT4` instruction in XSim. It uses forwarding to pass a result directly to a later instruction that needs it.
+
+![Five-stage pipeline with DOT4 in execute, forwarding from EX/MEM and MEM/WB to execute, and a writeback bypass to decode.](docs/pipeline.png)
+
+For these instructions, the memory stage passes the result along. If the next instruction needs that result, the execute stage can take it directly from EX/MEM. The [waveform below](#cpu-instruction-benchmark) shows this with an `ADDI` immediately after `DOT4`.
 
 ## Standalone dot-product benchmark
 
